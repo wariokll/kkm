@@ -1,24 +1,26 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Retail.Register.Desktop.AgeVerificationWindow" Title="Проверка возраста"
-        Width="530" MinWidth="490" SizeToContent="Height" WindowStartupLocation="CenterOwner">
-  <StackPanel Margin="24" Spacing="14" x:Name="Form">
-    <TextBlock Text="В чеке есть товары 18+" FontSize="20" FontWeight="SemiBold"/>
-    <TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.AutomationId="AgeStatus"/>
-    <Grid x:Name="MaxPanel" ColumnDefinitions="*,Auto" ColumnSpacing="8">
-      <TextBox x:Name="Scan" PlaceholderText="Сканируйте код MAX" PasswordChar="●" MaxLength="4097"
-               KeyDown="OnScanKey" AutomationProperties.AutomationId="AgeScan" />
-      <Button Grid.Column="1" Content="Проверить" Click="OnCheckMax" AutomationProperties.AutomationId="AgeCheckMax" />
-    </Grid>
-    <StackPanel x:Name="DocumentPanel" Spacing="10">
-      <CheckBox x:Name="DocumentSeen" Content="Проверил документ и дату рождения" AutomationProperties.AutomationId="AgeDocumentSeen"/>
-      <WrapPanel>
-        <Button Content="Есть 18 лет" Click="OnAdult" IsEnabled="{Binding IsChecked, ElementName=DocumentSeen}"
-                AutomationProperties.AutomationId="AgeConfirmDocument" Margin="0,0,8,0"/>
-        <Button Content="Нет 18 лет" Click="OnDenied" AutomationProperties.AutomationId="AgeDenyDocument"/>
-      </WrapPanel>
+        Width="560" MinWidth="430" MinHeight="300" MaxHeight="480" SizeToContent="Height" WindowStartupLocation="CenterOwner">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="24" Spacing="14" x:Name="Form">
+      <TextBlock Text="В чеке есть товары 18+" FontSize="20" FontWeight="SemiBold"/>
+      <TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.AutomationId="AgeStatus"/>
+      <Grid x:Name="MaxPanel" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <TextBox x:Name="Scan" PlaceholderText="Сканируйте код MAX" PasswordChar="●" MaxLength="4097"
+                 KeyDown="OnScanKey" AutomationProperties.AutomationId="AgeScan" />
+        <Button Grid.Column="1" Content="Проверить" Click="OnCheckMax" AutomationProperties.AutomationId="AgeCheckMax" />
+      </Grid>
+      <StackPanel x:Name="DocumentPanel" Spacing="10">
+        <CheckBox x:Name="DocumentSeen" Content="Проверил документ и дату рождения" AutomationProperties.AutomationId="AgeDocumentSeen"/>
+        <WrapPanel>
+          <Button Content="Есть 18 лет" Click="OnAdult" IsEnabled="{Binding IsChecked, ElementName=DocumentSeen}"
+                  AutomationProperties.AutomationId="AgeConfirmDocument" Margin="0,0,8,0"/>
+          <Button Content="Нет 18 лет" Click="OnDenied" AutomationProperties.AutomationId="AgeDenyDocument"/>
+        </WrapPanel>
+      </StackPanel>
+      <Button HorizontalAlignment="Right" Content="Вернуться в корзину" Click="OnCancel" IsCancel="True"
+              AutomationProperties.AutomationId="AgeCancel"/>
     </StackPanel>
-    <Button HorizontalAlignment="Right" Content="Вернуться в корзину" Click="OnCancel" IsCancel="True"
-            AutomationProperties.AutomationId="AgeCancel"/>
-  </StackPanel>
+  </ScrollViewer>
 </Window>

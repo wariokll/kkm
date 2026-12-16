@@ -114,6 +114,7 @@ public partial class StockWindow : Window
             ShowWarehouses(_session, cache, warehouses);
             SignInPanel.IsVisible = false;
             StockPanel.IsVisible = true;
+            RegisterTabs.SelectedItem = RegisterCheckoutTab;
             _stockTimer.Start();
             Message.Text = _session.IsOffline ? OfflineStatus(cache, _session, WarehousePicker.SelectedItem as Warehouse)
                 : warehouses.Count == 0 ? "На сервере пока нет складов." : "";
@@ -134,6 +135,7 @@ public partial class StockWindow : Window
             candidate?.Dispose();
             UserPassword.Clear();
             SetBusy(false);
+            if (_session is not null) Search.Focus();
         }
 
         await RefreshAsync();

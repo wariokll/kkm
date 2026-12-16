@@ -27,7 +27,9 @@ public partial class StockWindow
 
     private async void OnCloseShift(object? sender, RoutedEventArgs args)
     {
-        if (_openShift is { } shift)
+        if (_openShift is { } shift
+            && await ConfirmRegisterActionAsync("Закрыть смену?", "Будет сформирован Z-отчёт. Продажи продолжатся после открытия новой смены.", "Закрыть смену")
+            && _openShift?.Id == shift.Id)
         {
             await RunShiftCommandAsync(async (cache, actor, token) =>
             {
@@ -175,7 +177,7 @@ public partial class StockWindow
     {
         var active = !_fiscalBlocked && CanEditBasket && _openShift is not null && _basket is { Lines.Count: > 0 };
         var marked = _basket?.HasMarkingCodes == true;
-        CashReceived.IsEnabled = TakeCash.IsEnabled = active && (!marked || CanPayMarkedCash);
+        CashReceived.IsEnabled = TakeCash.IsEnabled = UseExactCashButton.IsEnabled = active && (!marked || CanPayMarkedCash);
         TakeCard.IsEnabled = !_usesPoscenter && !marked && active && _basket!.TotalKopecks > 0;
         BonusPayment.IsEnabled = !_usesPoscenter && _pendingCardSale is null;
     }

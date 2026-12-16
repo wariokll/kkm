@@ -198,12 +198,27 @@ public partial class CashReturnWindow : Window
         }
     }
 
+    private void OnCloseReturn(object? sender, RoutedEventArgs args) => Close(null);
+
     private async void OnSaveReturn(object? sender, RoutedEventArgs args)
     {
         if (_saving || _context is not { } context || (_savedReturn is null && _resumingEgais is null && (_source is null || _selected.Count == 0)))
         {
             return;
         }
+
+        _saving = true;
+        bool confirmed;
+        try
+        {
+            confirmed = await TouchActionConfirmation.ShowAsync(this, "Оформить возврат?",
+                $"{RefundTotal.Text}\nПроверьте выбранные позиции и сумму.", _resumingEgais is null ? "Оформить возврат" : "Продолжить возврат");
+        }
+        finally
+        {
+            _saving = false;
+        }
+        if (!confirmed) return;
 
         _saving = true;
         IsEnabled = false;

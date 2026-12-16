@@ -40,7 +40,12 @@ public sealed partial class SynchronizationTests
         // Seed the previous on-disk contract, then exercise the public payment path again.
         var eventBefore = legacy.ToSaleRequest().ToByteArray();
         var digestBefore = SHA256.HashData(eventBefore);
-        using var store = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _file }.ToString());
+        using var store = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = _file,
+            // A pooled handle keeps the temporary database locked during cleanup on Windows.
+            Pooling = false
+        }.ToString());
         store.Open();
         using (var seed = store.CreateCommand())
         {

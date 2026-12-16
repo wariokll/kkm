@@ -14,7 +14,9 @@
   <Folder Name="/tests/">
     <Project Path="tests/Retail.BackOffice.Desktop.Tests/Retail.BackOffice.Desktop.Tests.csproj" />
     <Project Path="tests/Retail.BackOffice.Tests/Retail.BackOffice.Tests.csproj" />
+    <Project Path="tests/Retail.Register.Desktop.Tests/Retail.Register.Desktop.Tests.csproj" />
     <Project Path="tests/Retail.Register.Tests/Retail.Register.Tests.csproj" />
+    <Project Path="tests/Retail.Register.Touch.Tests/Retail.Register.Touch.Tests.csproj" />
   </Folder>
 </Solution>
 

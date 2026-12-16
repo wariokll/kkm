@@ -33,7 +33,12 @@ internal static class Program
 
 public sealed class RegisterApplication : Application
 {
-    public override void Initialize() => Styles.Add(new FluentTheme());
+    public override void Initialize()
+    {
+        Styles.Add(new FluentTheme());
+        TouchStyles.AddTo(Styles);
+        TouchKeyboard.Install();
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {

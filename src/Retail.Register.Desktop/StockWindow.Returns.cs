@@ -74,6 +74,13 @@ public partial class StockWindow
             return;
         }
 
+        if (!await ConfirmRegisterActionAsync("Подтвердить выдачу наличных?",
+                $"Чек {ReceiptNumber(receipt.Id)}. Подтверждайте только после выдачи {FormatMoney(receipt.CashTotalKopecks)}.", "Наличные выданы")
+            || _pendingPayout?.Id != receipt.Id)
+        {
+            return;
+        }
+
         try
         {
             cache.ConfirmRefundPayout(receipt.Id, session.Origin, session.User.Id);

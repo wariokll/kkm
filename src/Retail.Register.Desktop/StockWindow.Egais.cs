@@ -77,6 +77,11 @@ public partial class StockWindow
         {
             return;
         }
+        if (!await ConfirmRegisterActionAsync("Вернуть оплату на карту?",
+                $"Чек {ReceiptNumber(receipt.Id)}, сумма {FormatMoney(receipt.CardTotalKopecks)}. Касса проверит состояние чека перед возвратом.", "Вернуть на карту"))
+        {
+            return;
+        }
         using var operation = TimedOperation();
         SetBusy(true);
         try
@@ -140,6 +145,11 @@ public partial class StockWindow
         {
             return;
         }
+        if (!await ConfirmRegisterActionAsync("Отменить чек ЕГАИС?",
+                "Касса проверит состояние ККТ и запросит отмену в УТМ, если чек ещё можно отменить.", "Запросить отмену"))
+        {
+            return;
+        }
         using var operation = TimedOperation();
         SetBusy(true);
         try
@@ -198,6 +208,13 @@ public partial class StockWindow
             return;
         }
         args.Handled = true;
+        await ApplyEgaisMarkAsync();
+    }
+
+    private async void OnApplyEgaisMark(object? sender, RoutedEventArgs args) => await ApplyEgaisMarkAsync();
+
+    private async Task ApplyEgaisMarkAsync()
+    {
         if (_busy || !CanEditBasket || _session is not { } session || _cache is not { } cache)
         {
             return;

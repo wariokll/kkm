@@ -89,6 +89,13 @@ public partial class StockWindow
 
     private async void OnCancelCardPayment(object? sender, RoutedEventArgs args)
     {
+        if (_pendingCardSale is not { } pending
+            || !await ConfirmRegisterActionAsync("Отменить оплату картой?",
+                $"Касса уточнит состояние операции по чеку {ReceiptNumber(pending.Id)}. Завершённая оплата не отменяется этой кнопкой.", "Запросить отмену")
+            || _pendingCardSale?.Id != pending.Id)
+        {
+            return;
+        }
         if (_pendingCardSale?.EgaisSale is not null)
         {
             await ContinueEgaisCardPaymentAsync(EgaisCardAction.Cancel);

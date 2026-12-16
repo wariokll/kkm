@@ -237,6 +237,13 @@ public partial class StockWindow
             return;
         }
 
+        var receiptId = basket.ReceiptId;
+        if (!await ConfirmRegisterActionAsync("Отменить чек?", "Позиции неоплаченного чека будут удалены.", "Отменить чек")
+            || !ReferenceEquals(_basket, basket) || basket.ReceiptId != receiptId || !CanEditBasket)
+        {
+            return;
+        }
+
         try
         {
             basket.Clear();
@@ -283,7 +290,7 @@ public partial class StockWindow
         var editable = CanEditBasket;
         ClearBasket.IsEnabled = HoldBasketButton.IsEnabled = BonusCardButton.IsEnabled = editable && rows.Length > 0;
         AddProductButton.IsEnabled = editable;
-        EgaisMarkInput.IsEnabled = editable;
+        EgaisMarkInput.IsEnabled = ApplyEgaisMarkButton.IsEnabled = editable;
         HeldBasketsButton.IsEnabled = editable && rows.Length == 0;
         UpdateCashControls();
         PricePicker.IsEnabled = WarehousePicker.IsEnabled = editable && rows.Length == 0;

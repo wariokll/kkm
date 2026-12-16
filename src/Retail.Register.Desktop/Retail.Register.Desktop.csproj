@@ -6,6 +6,7 @@
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <ProjectReference Include="../Retail.Register/Retail.Register.csproj" />
+    <InternalsVisibleTo Include="Retail.Register.Touch.Tests" />
   </ItemGroup>
 </Project>
 

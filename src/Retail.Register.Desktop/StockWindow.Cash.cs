@@ -193,6 +193,12 @@ public partial class StockWindow
         {
             return;
         }
+        if (!await ConfirmRegisterActionAsync("Отменить маркированный чек?",
+                $"Касса проверит, выпустила ли ККТ чек {ReceiptNumber(target)}, перед попыткой отмены.", "Запросить отмену")
+            || _markedCancellationTarget != target)
+        {
+            return;
+        }
         using var operation = TimedOperation();
         SetBusy(true);
         try

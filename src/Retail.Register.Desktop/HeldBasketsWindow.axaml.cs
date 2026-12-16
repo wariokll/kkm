@@ -59,7 +59,15 @@ public partial class HeldBasketsWindow : Window
 
     private void OnOpenHeld(object? sender, RoutedEventArgs args) => ReadSelected(cancel: false);
 
-    private void OnCancelHeld(object? sender, RoutedEventArgs args) => ReadSelected(cancel: true);
+    private async void OnCancelHeld(object? sender, RoutedEventArgs args)
+    {
+        if (HeldReceiptsList.SelectedItem is HeldRow row
+            && await TouchActionConfirmation.ShowAsync(this, "Отменить отложенный чек?", row.Text, "Отменить чек")
+            && ReferenceEquals(HeldReceiptsList.SelectedItem, row))
+        {
+            ReadSelected(cancel: true);
+        }
+    }
 
     private void OnClose(object? sender, RoutedEventArgs args) => Close(null);
 

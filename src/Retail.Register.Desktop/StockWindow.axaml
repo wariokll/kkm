@@ -1,203 +1,234 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Retail.Register.Desktop.StockWindow"
-        Title="Касса" Width="960" Height="650" MinWidth="660" MinHeight="520"
+        Title="Касса" Width="1100" Height="740" MinWidth="640" MinHeight="460"
         WindowStartupLocation="CenterScreen">
-  <Grid RowDefinitions="Auto,*,Auto" Margin="26" RowSpacing="14">
-    <TextBlock Text="Касса" FontSize="26" FontWeight="SemiBold" />
-    <StackPanel x:Name="SignInPanel" Grid.Row="1" Spacing="8" MaxWidth="440" HorizontalAlignment="Left">
-      <TextBlock Text="Адрес сервера" />
-      <TextBox x:Name="ServerAddress" AutomationProperties.Name="Адрес сервера"
-               AutomationProperties.AutomationId="ServerAddress" Text="http://127.0.0.1:5080" />
-      <TextBlock Text="Логин" />
-      <TextBox x:Name="UserLogin" AutomationProperties.Name="Логин" AutomationProperties.AutomationId="UserLogin" />
-      <TextBlock Text="Пароль" />
-      <TextBox x:Name="UserPassword" PasswordChar="●" AutomationProperties.Name="Пароль"
-               AutomationProperties.AutomationId="UserPassword" KeyDown="OnPasswordKeyDown" />
-      <Button x:Name="SignIn" Content="Войти" AutomationProperties.AutomationId="SignIn" Click="OnSignIn" />
-    </StackPanel>
-    <Grid x:Name="StockPanel" Grid.Row="1" RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="10" IsVisible="False">
-      <StackPanel Spacing="6">
-        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
-          <TextBlock x:Name="SignedInUser" AutomationProperties.AutomationId="SignedInUser" TextWrapping="Wrap" />
-          <TextBlock x:Name="FiscalModeLabel" Grid.Column="1" Text="ККТ · эмулятор" VerticalAlignment="Center" />
-          <Button Grid.Column="2" Content="Выйти" AutomationProperties.AutomationId="SignOut" Click="OnSignOut" />
-        </Grid>
-        <WrapPanel Orientation="Horizontal">
-          <TextBlock x:Name="ShiftStatus" Text="Чтение смены…" VerticalAlignment="Center" Margin="0,0,10,0"
-                     AutomationProperties.AutomationId="ShiftStatus" />
-          <Button x:Name="OpenShiftButton" Content="Открыть смену" IsEnabled="False" Click="OnOpenShift" Margin="0,0,6,0"
-                  AutomationProperties.AutomationId="OpenShift" />
-          <Button x:Name="ReadXReportButton" Content="X-отчёт" IsEnabled="False" Click="OnReadXReport" Margin="0,0,6,0"
-                  AutomationProperties.AutomationId="ReadXReport" />
-          <Button x:Name="CloseShiftButton" Content="Закрыть смену" IsEnabled="False" Click="OnCloseShift" Margin="0,0,6,0"
-                  AutomationProperties.AutomationId="CloseShift" />
-          <Button Content="Последний Z-отчёт" Click="OnReadZReport" AutomationProperties.AutomationId="ReadZReport" />
-          <Button x:Name="OpenReturnButton" Content="Возврат" Click="OnOpenReturn" IsEnabled="False"
-                  Margin="6,0,0,0" AutomationProperties.AutomationId="OpenReturn" />
-          <Button x:Name="ApproveSavedReturnButton" Content="Согласовать сохранённый возврат" Click="OnApproveSavedReturn"
-                  IsVisible="False" Margin="6,0,0,0" AutomationProperties.AutomationId="ApproveSavedReturn" />
-        </WrapPanel>
-        <TextBlock x:Name="FiscalHealthStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="FiscalHealthStatus"
-                   AutomationProperties.LiveSetting="Polite" />
-        <WrapPanel Orientation="Horizontal">
-          <TextBox x:Name="DrawerAmount" Width="140" PlaceholderText="Сумма, ₽" IsEnabled="False" Margin="0,0,6,0"
-                   AutomationProperties.Name="Сумма внесения или изъятия"
-                   AutomationProperties.AutomationId="DrawerAmount" />
-          <Button x:Name="DepositCashButton" Content="Внести наличные" IsEnabled="False" Click="OnDepositCash"
-                  Margin="0,0,6,0" AutomationProperties.AutomationId="DepositCash" />
-          <Button x:Name="WithdrawCashButton" Content="Изъять наличные" IsEnabled="False" Click="OnWithdrawCash"
-                  AutomationProperties.AutomationId="WithdrawCash" />
-        </WrapPanel>
-        <TextBlock x:Name="DrawerOperationText" TextWrapping="Wrap" AutomationProperties.AutomationId="DrawerOperationText" />
-        <TextBlock x:Name="LastCashMovementText" TextWrapping="Wrap" AutomationProperties.AutomationId="LastCashMovementText" />
-        <TextBlock x:Name="ShiftReportText" TextWrapping="Wrap" AutomationProperties.AutomationId="ShiftReportText" />
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-          <TextBlock x:Name="RefundPayoutText" TextWrapping="Wrap" AutomationProperties.AutomationId="RefundPayoutText" />
-          <Button x:Name="ConfirmRefundButton" Grid.Column="1" Content="Подтвердить выдачу" Click="OnConfirmRefund"
-                  IsVisible="False" AutomationProperties.AutomationId="ConfirmRefund" />
-        </Grid>
+  <Grid RowDefinitions="*,Auto" Margin="12" RowSpacing="6">
+    <ScrollViewer x:Name="SignInPanel" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Spacing="10" MaxWidth="480" HorizontalAlignment="Stretch">
+        <TextBlock Text="Вход в кассу" FontSize="26" FontWeight="SemiBold" Margin="0,6,0,10"/>
+        <TextBlock Text="Адрес сервера" />
+        <TextBox x:Name="ServerAddress" AutomationProperties.Name="Адрес сервера"
+                 AutomationProperties.AutomationId="ServerAddress" Text="http://127.0.0.1:5080" />
+        <TextBlock Text="Логин" />
+        <TextBox x:Name="UserLogin" AutomationProperties.Name="Логин" AutomationProperties.AutomationId="UserLogin" />
+        <TextBlock Text="Пароль" />
+        <TextBox x:Name="UserPassword" PasswordChar="●" AutomationProperties.Name="Пароль"
+                 AutomationProperties.AutomationId="UserPassword" KeyDown="OnPasswordKeyDown" />
+        <Button x:Name="SignIn" Content="Войти" AutomationProperties.AutomationId="SignIn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,10,0,4" Click="OnSignIn" />
       </StackPanel>
-      <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-        <TextBlock Text="Склад" VerticalAlignment="Center" />
-        <ComboBox x:Name="WarehousePicker" Grid.Column="1" HorizontalAlignment="Stretch"
-                  AutomationProperties.Name="Склад" AutomationProperties.AutomationId="WarehousePicker"
-                  SelectionChanged="OnWarehouseChanged">
-          <ComboBox.ItemTemplate>
-            <DataTemplate>
-              <TextBlock Text="{ReflectionBinding Name}" />
-            </DataTemplate>
-          </ComboBox.ItemTemplate>
-        </ComboBox>
-        <Button Grid.Column="2" Content="Обновить остатки" AutomationProperties.AutomationId="Sync" Click="OnSync" />
+    </ScrollViewer>
+    <Grid x:Name="StockPanel" Grid.Row="0" RowDefinitions="Auto,*,Auto" RowSpacing="8" IsVisible="False">
+      <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+        <TextBlock x:Name="SignedInUser" FontWeight="SemiBold" VerticalAlignment="Center" AutomationProperties.AutomationId="SignedInUser" TextWrapping="Wrap" />
+        <TextBlock x:Name="ShiftStatus" Grid.Column="1" Text="Чтение смены…" TextWrapping="Wrap" MaxWidth="190" VerticalAlignment="Center"
+                   AutomationProperties.AutomationId="ShiftStatus" />
+        <TextBlock x:Name="FiscalModeLabel" Grid.Column="2" Text="ККТ · эмулятор" VerticalAlignment="Center" />
+        <Button Grid.Column="3" Content="Выйти" AutomationProperties.AutomationId="SignOut" Click="OnSignOut" />
       </Grid>
-      <Grid Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="16">
-        <TextBox x:Name="Search" PlaceholderText="Штрихкод, Data Matrix или название"
-                 AutomationProperties.Name="Поиск товара или сканирование кода маркировки" AutomationProperties.AutomationId="StockSearch"
-                 TextChanged="OnSearchChanged" KeyDown="OnProductSearchKeyDown" />
-        <ComboBox x:Name="PricePicker" Grid.Column="1" HorizontalAlignment="Stretch" PlaceholderText="Тип цены"
-                  AutomationProperties.Name="Тип цены" AutomationProperties.AutomationId="PricePicker">
-          <ComboBox.ItemTemplate>
-            <DataTemplate>
-              <TextBlock Text="{ReflectionBinding Name}" />
-            </DataTemplate>
-          </ComboBox.ItemTemplate>
-        </ComboBox>
-      </Grid>
-      <Grid Grid.Row="3" ColumnDefinitions="*,*" ColumnSpacing="16">
-        <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="6">
-          <TextBlock Text="Товары" FontWeight="SemiBold" />
-          <ListBox x:Name="StockResults" Grid.Row="1" AutomationProperties.Name="Остатки и товары"
-                   AutomationProperties.AutomationId="StockResults" KeyDown="OnCatalogKeyDown">
-            <ListBox.ItemTemplate>
-              <DataTemplate>
-                <TextBlock Text="{ReflectionBinding Text}" TextWrapping="Wrap" />
-              </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
-          <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="6">
-            <TextBox x:Name="AddQuantity" Text="1" AutomationProperties.Name="Количество для добавления"
-                     AutomationProperties.AutomationId="AddQuantity" />
-            <Button x:Name="AddProductButton" Grid.Column="1" Content="Добавить" Click="OnAddProduct" AutomationProperties.AutomationId="AddProduct" />
+      <TabControl Grid.Row="1" x:Name="RegisterTabs" AutomationProperties.AutomationId="RegisterTabs"
+                  SelectionChanged="OnRegisterTabChanged">
+        <TabItem x:Name="RegisterCheckoutTab" Header="Продажа" AutomationProperties.AutomationId="RegisterCheckoutTab" MinHeight="48">
+          <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8" Margin="1,8,1,1">
+            <Grid ColumnDefinitions="Auto,*,*,Auto" ColumnSpacing="10">
+              <TextBlock Text="Склад" VerticalAlignment="Center" />
+              <ComboBox x:Name="WarehousePicker" Grid.Column="1" HorizontalAlignment="Stretch"
+                        AutomationProperties.Name="Склад" AutomationProperties.AutomationId="WarehousePicker"
+                        SelectionChanged="OnWarehouseChanged">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{ReflectionBinding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <ComboBox x:Name="PricePicker" Grid.Column="2" HorizontalAlignment="Stretch" PlaceholderText="Тип цены"
+                        AutomationProperties.Name="Тип цены" AutomationProperties.AutomationId="PricePicker">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{ReflectionBinding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <Button Grid.Column="3" Content="Обновить" AutomationProperties.AutomationId="Sync" Click="OnSync" />
+            </Grid>
+            <Grid Grid.Row="1" ColumnDefinitions="*,*" ColumnSpacing="10">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="7" Margin="0,0,5,0">
+                  <TextBlock Text="Товары" FontSize="18" FontWeight="SemiBold"/>
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <TextBox x:Name="Search" PlaceholderText="Штрихкод, Data Matrix или название"
+                             AutomationProperties.Name="Поиск товара или сканирование кода маркировки" AutomationProperties.AutomationId="StockSearch"
+                             TextChanged="OnSearchChanged" KeyDown="OnProductSearchKeyDown" />
+                    <Button Grid.Column="1" Content="Очистить" Click="OnClearSearch"
+                            AutomationProperties.AutomationId="ClearSearch"/>
+                  </Grid>
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <TextBox x:Name="AddQuantity" Text="1" PlaceholderText="Количество"
+                             AutomationProperties.Name="Количество для добавления" AutomationProperties.AutomationId="AddQuantity"/>
+                    <Button x:Name="AddProductButton" Grid.Column="1" Content="Добавить товар" Click="OnAddProduct"
+                            AutomationProperties.AutomationId="AddProduct"/>
+                  </Grid>
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <TextBox x:Name="EgaisMarkInput" PlaceholderText="Акцизная марка ЕГАИС"
+                             AutomationProperties.Name="Акцизная марка" AutomationProperties.AutomationId="EgaisMarkInput"
+                             KeyDown="OnEgaisMarkKeyDown" />
+                    <Button x:Name="ApplyEgaisMarkButton" Grid.Column="1" Content="Добавить марку" Click="OnApplyEgaisMark"
+                            AutomationProperties.AutomationId="ApplyEgaisMark"/>
+                  </Grid>
+                  <ListBox x:Name="StockResults" Height="218" AutomationProperties.Name="Остатки и товары"
+                           AutomationProperties.AutomationId="StockResults" KeyDown="OnCatalogKeyDown">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate>
+                        <TextBlock Text="{ReflectionBinding Text}" TextWrapping="Wrap" />
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                </StackPanel>
+              </ScrollViewer>
+              <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="7" Margin="0,0,5,0">
+                  <TextBlock Text="Корзина" FontSize="18" FontWeight="SemiBold"/>
+                  <ListBox x:Name="BasketResults" Height="218" AutomationProperties.Name="Корзина"
+                           AutomationProperties.AutomationId="BasketResults" SelectionChanged="OnBasketSelectionChanged">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate>
+                        <TextBlock Text="{ReflectionBinding Text}" TextWrapping="Wrap" />
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                    <TextBox x:Name="BasketQuantity" IsEnabled="False" PlaceholderText="Количество"
+                             AutomationProperties.Name="Количество в корзине" AutomationProperties.AutomationId="BasketQuantity"
+                             KeyDown="OnBasketQuantityKeyDown" />
+                    <Button x:Name="SetBasketQuantity" Grid.Column="1" Content="Изменить" IsEnabled="False"
+                            Click="OnSetBasketQuantity" AutomationProperties.AutomationId="SetBasketQuantity" />
+                    <Button x:Name="RemoveBasketLine" Grid.Column="2" Content="Убрать" IsEnabled="False"
+                            Click="OnRemoveBasketLine" AutomationProperties.AutomationId="RemoveBasketLine" />
+                  </Grid>
+                  <WrapPanel>
+                    <Button x:Name="HoldBasketButton" Content="Отложить" Click="OnHoldBasket" IsEnabled="False" Margin="0,0,6,8"
+                            AutomationProperties.AutomationId="HoldBasket" />
+                    <Button x:Name="HeldBasketsButton" Content="Отложенные чеки" Click="OnHeldBaskets"
+                            Margin="0,0,6,8" AutomationProperties.AutomationId="HeldBaskets" />
+                    <Button x:Name="BonusCardButton" Content="Карта покупателя" Click="OnBonusCard" IsEnabled="False"
+                            AutomationProperties.AutomationId="BonusCard" />
+                    <Button x:Name="CheckCardPayment" Content="Проверить оплату" Click="OnCheckCardPayment" IsVisible="False"
+                            Margin="0,0,6,8" AutomationProperties.AutomationId="CheckCardPayment" />
+                    <Button x:Name="CancelCardPayment" Content="Отменить оплату" Click="OnCancelCardPayment" IsVisible="False"
+                            AutomationProperties.AutomationId="CancelCardPayment" />
+                    <Button x:Name="ClearBasket" Content="Отменить чек" IsEnabled="False" Margin="0,0,6,8"
+                            Click="OnClearBasket" AutomationProperties.AutomationId="ClearBasket" />
+                    <Button x:Name="CancelEgaisButton" Content="Отменить чек ЕГАИС" IsVisible="False" Margin="0,0,6,8"
+                            Click="OnCancelEgaisCashSale" AutomationProperties.AutomationId="CancelEgaisCashSale" />
+                    <Button x:Name="CancelMarkedButton" Content="Отменить маркированный чек" IsVisible="False" Margin="0,0,6,8"
+                            Click="OnCancelMarkedCashSale" AutomationProperties.AutomationId="CancelMarkedCashSale" />
+                    <Button x:Name="RefundEgaisCardButton" Content="Вернуть оплату на карту" IsVisible="False" Margin="0,0,6,8"
+                            Click="OnRefundEgaisCardSale" AutomationProperties.AutomationId="RefundEgaisCardSale" />
+                  </WrapPanel>
+                </StackPanel>
+              </ScrollViewer>
+            </Grid>
+            <Border Grid.Row="2" Background="{DynamicResource SystemControlBackgroundAltHighBrush}" Padding="8">
+              <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                  <TextBlock x:Name="BasketTotal" MaxWidth="232" Text="Итого 0,00 ₽" TextWrapping="Wrap" FontSize="17"
+                             FontWeight="SemiBold" VerticalAlignment="Center" AutomationProperties.AutomationId="BasketTotal"/>
+                  <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                    <TextBox x:Name="BonusPayment" IsVisible="False" PlaceholderText="Оплатить бонусами"
+                             AutomationProperties.Name="Сумма оплаты бонусами" AutomationProperties.AutomationId="BonusPayment"
+                             TextChanged="OnBonusPaymentChanged" />
+                    <TextBox x:Name="CashReceived" IsEnabled="False" PlaceholderText="Получено наличными, ₽"
+                             AutomationProperties.Name="Получено наличными" AutomationProperties.AutomationId="CashReceived"
+                             KeyDown="OnCashReceivedKeyDown" />
+                  </StackPanel>
+                  <Button x:Name="UseExactCashButton" Grid.Column="2" Content="Без сдачи" Click="OnUseExactCash"
+                          IsEnabled="False" VerticalAlignment="Bottom" AutomationProperties.AutomationId="UseExactCash"/>
+                  <StackPanel Grid.Column="3" Spacing="4" VerticalAlignment="Bottom">
+                    <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" x:Name="TakeCash" Content="Наличными" IsEnabled="False" MinWidth="108"
+                            Click="OnTakeCash" AutomationProperties.AutomationId="TakeCash" />
+                    <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" x:Name="TakeCard" Content="Картой · тест" IsEnabled="False" MinWidth="106"
+                            Click="OnTakeCard" AutomationProperties.AutomationId="TakeCard" />
+                  </StackPanel>
+              </Grid>
+            </Border>
           </Grid>
-          <TextBox x:Name="EgaisMarkInput" Grid.Row="3" PlaceholderText="Акцизная марка · Enter"
-                   AutomationProperties.Name="Акцизная марка" AutomationProperties.AutomationId="EgaisMarkInput"
-                   KeyDown="OnEgaisMarkKeyDown" />
-        </Grid>
-        <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6">
-          <TextBlock Text="Корзина" FontWeight="SemiBold" />
-          <ListBox x:Name="BasketResults" Grid.Row="1" AutomationProperties.Name="Корзина"
-                   AutomationProperties.AutomationId="BasketResults" SelectionChanged="OnBasketSelectionChanged">
-            <ListBox.ItemTemplate>
-              <DataTemplate>
-                <TextBlock Text="{ReflectionBinding Text}" TextWrapping="Wrap" />
-              </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
-          <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
-            <TextBox x:Name="BasketQuantity" IsEnabled="False" PlaceholderText="Количество"
-                     AutomationProperties.Name="Количество в корзине" AutomationProperties.AutomationId="BasketQuantity"
-                     KeyDown="OnBasketQuantityKeyDown" />
-            <Button x:Name="SetBasketQuantity" Grid.Column="1" Content="Изменить" IsEnabled="False"
-                    Click="OnSetBasketQuantity" AutomationProperties.AutomationId="SetBasketQuantity" />
-            <Button x:Name="RemoveBasketLine" Grid.Column="2" Content="Убрать" IsEnabled="False"
-                    Click="OnRemoveBasketLine" AutomationProperties.AutomationId="RemoveBasketLine" />
-          </Grid>
-          <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="6">
-            <TextBlock x:Name="BasketTotal" Text="Итого 0,00 ₽" TextWrapping="Wrap"
-                       FontWeight="SemiBold" AutomationProperties.AutomationId="BasketTotal" />
-            <Button x:Name="ClearBasket" Grid.Column="1" Content="Отменить чек" IsEnabled="False"
-                    Click="OnClearBasket" AutomationProperties.AutomationId="ClearBasket" />
-          </Grid>
-          <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="6">
-            <StackPanel Spacing="6">
-              <TextBox x:Name="BonusPayment" IsVisible="False" PlaceholderText="Оплатить бонусами"
-                       AutomationProperties.Name="Сумма оплаты бонусами" AutomationProperties.AutomationId="BonusPayment"
-                       TextChanged="OnBonusPaymentChanged" />
-              <TextBox x:Name="CashReceived" IsEnabled="False" PlaceholderText="Получено наличными, ₽"
-                       AutomationProperties.Name="Получено наличными" AutomationProperties.AutomationId="CashReceived"
-                       KeyDown="OnCashReceivedKeyDown" />
+        </TabItem>
+        <TabItem Header="Смена и возвраты" AutomationProperties.AutomationId="RegisterOperationsTab" MinHeight="48">
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="4,12,8,6" Spacing="9">
+              <TextBlock Text="Смена и возвраты" FontSize="19" FontWeight="SemiBold"/>
+              <WrapPanel Orientation="Horizontal">
+                <Button x:Name="OpenShiftButton" Content="Открыть смену" IsEnabled="False" Click="OnOpenShift" Margin="0,0,6,8"
+                        AutomationProperties.AutomationId="OpenShift" />
+                <Button x:Name="ReadXReportButton" Content="X-отчёт" IsEnabled="False" Click="OnReadXReport" Margin="0,0,6,8"
+                        AutomationProperties.AutomationId="ReadXReport" />
+                <Button x:Name="CloseShiftButton" Content="Закрыть смену" IsEnabled="False" Click="OnCloseShift" Margin="0,0,6,8"
+                        AutomationProperties.AutomationId="CloseShift" />
+                <Button Content="Последний Z-отчёт" Margin="0,0,6,8" Click="OnReadZReport" AutomationProperties.AutomationId="ReadZReport" />
+                <Button x:Name="OpenReturnButton" Content="Возврат" Click="OnOpenReturn" IsEnabled="False"
+                        Margin="0,0,6,8" AutomationProperties.AutomationId="OpenReturn" />
+                <Button x:Name="ApproveSavedReturnButton" Content="Согласовать сохранённый возврат" Click="OnApproveSavedReturn"
+                        IsVisible="False" Margin="0,0,6,8" AutomationProperties.AutomationId="ApproveSavedReturn" />
+              </WrapPanel>
+              <TextBlock x:Name="FiscalHealthStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="FiscalHealthStatus"
+                         AutomationProperties.LiveSetting="Polite" />
+              <WrapPanel Orientation="Horizontal">
+                <TextBox x:Name="DrawerAmount" Width="140" PlaceholderText="Сумма, ₽" IsEnabled="False" Margin="0,0,6,8"
+                         AutomationProperties.Name="Сумма внесения или изъятия"
+                         AutomationProperties.AutomationId="DrawerAmount" />
+                <Button x:Name="DepositCashButton" Content="Внести наличные" IsEnabled="False" Click="OnDepositCash"
+                        Margin="0,0,6,8" AutomationProperties.AutomationId="DepositCash" />
+                <Button x:Name="WithdrawCashButton" Content="Изъять наличные" IsEnabled="False" Click="OnWithdrawCash"
+                        AutomationProperties.AutomationId="WithdrawCash" />
+              </WrapPanel>
+              <TextBlock x:Name="DrawerOperationText" TextWrapping="Wrap" AutomationProperties.AutomationId="DrawerOperationText" />
+              <TextBlock x:Name="LastCashMovementText" TextWrapping="Wrap" AutomationProperties.AutomationId="LastCashMovementText" />
+              <TextBlock x:Name="ShiftReportText" TextWrapping="Wrap" AutomationProperties.AutomationId="ShiftReportText" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock x:Name="RefundPayoutText" TextWrapping="Wrap" AutomationProperties.AutomationId="RefundPayoutText" />
+                <Button x:Name="ConfirmRefundButton" Grid.Column="1" Content="Подтвердить выдачу" Click="OnConfirmRefund"
+                        IsVisible="False" AutomationProperties.AutomationId="ConfirmRefund" />
+              </Grid>
+              <Expander x:Name="UserAdministration" Header="Учётные записи" IsVisible="False"
+                        AutomationProperties.AutomationId="UserAdministration">
+                <StackPanel Spacing="8">
+                  <Grid ColumnDefinitions="*,*,Auto,Auto" ColumnSpacing="8">
+                    <TextBox x:Name="NewLogin" PlaceholderText="Логин сотрудника" AutomationProperties.Name="Логин сотрудника"
+                             AutomationProperties.AutomationId="NewLogin" />
+                    <TextBox x:Name="NewPassword" Grid.Column="1" PlaceholderText="Пароль" PasswordChar="●"
+                             AutomationProperties.Name="Пароль нового пользователя" AutomationProperties.AutomationId="NewPassword" />
+                    <Button Grid.Column="2" Content="Найти" AutomationProperties.AutomationId="FindUser" Click="OnFindUser" />
+                    <Button Grid.Column="3" Content="Новая запись" AutomationProperties.AutomationId="NewAccount" Click="OnNewAccount" />
+                  </Grid>
+                  <WrapPanel Orientation="Horizontal" AutomationProperties.Name="Роли сотрудника">
+                    <CheckBox x:Name="CashierRole" Content="Кассир" Tag="cashier" IsChecked="True" Margin="0,0,10,0"
+                              AutomationProperties.AutomationId="CashierRole" />
+                    <CheckBox x:Name="ClerkRole" Content="Товаровед" Tag="stock_clerk" Margin="0,0,10,0"
+                              AutomationProperties.AutomationId="ClerkRole" />
+                    <CheckBox x:Name="AccountantRole" Content="Бухгалтер" Tag="accountant" Margin="0,0,10,0"
+                              AutomationProperties.AutomationId="AccountantRole" />
+                    <CheckBox x:Name="ManagerRole" Content="Менеджер" Tag="manager" Margin="0,0,10,0"
+                              AutomationProperties.AutomationId="ManagerRole" />
+                    <CheckBox x:Name="AdminRole" Content="Администратор" Tag="admin"
+                              AutomationProperties.AutomationId="AdminRole" />
+                  </WrapPanel>
+                  <Button x:Name="CreateUserButton" Content="Создать" AutomationProperties.AutomationId="CreateUser" Click="OnCreateUser" />
+                  <Button x:Name="SaveRolesButton" Content="Сохранить роли" IsVisible="False"
+                          AutomationProperties.AutomationId="SaveRoles" Click="OnSaveRoles" />
+                </StackPanel>
+              </Expander>
             </StackPanel>
-            <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Bottom">
-              <Button x:Name="TakeCash" Content="Наличными" IsEnabled="False"
-                      Click="OnTakeCash" AutomationProperties.AutomationId="TakeCash" />
-              <Button x:Name="TakeCard" Content="Картой · эмулятор" IsEnabled="False"
-                      Click="OnTakeCard" AutomationProperties.AutomationId="TakeCard" />
-              <Button x:Name="CancelEgaisButton" Content="Отменить чек ЕГАИС" IsVisible="False"
-                      Click="OnCancelEgaisCashSale" AutomationProperties.AutomationId="CancelEgaisCashSale" />
-              <Button x:Name="CancelMarkedButton" Content="Отменить маркированный чек" IsVisible="False"
-                      Click="OnCancelMarkedCashSale" AutomationProperties.AutomationId="CancelMarkedCashSale" />
-              <Button x:Name="RefundEgaisCardButton" Content="Вернуть оплату на карту" IsVisible="False"
-                      Click="OnRefundEgaisCardSale" AutomationProperties.AutomationId="RefundEgaisCardSale" />
-            </StackPanel>
-          </Grid>
-          <TextBlock x:Name="BasketMessage" Grid.Row="5" TextWrapping="Wrap"
+          </ScrollViewer>
+        </TabItem>
+      </TabControl>
+      <ScrollViewer Grid.Row="2" MaxHeight="80" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Spacing="3">
+          <TextBlock x:Name="BasketMessage" TextWrapping="Wrap"
                      AutomationProperties.AutomationId="BasketMessage" />
-          <TextBlock x:Name="CashQueueMessage" Grid.Row="6" TextWrapping="Wrap"
+          <TextBlock x:Name="CashQueueMessage" TextWrapping="Wrap"
                      AutomationProperties.AutomationId="CashQueueMessage" />
-          <WrapPanel Grid.Row="7">
-            <Button x:Name="HoldBasketButton" Content="Отложить" Click="OnHoldBasket" IsEnabled="False" Margin="0,0,6,0"
-                    AutomationProperties.AutomationId="HoldBasket" />
-            <Button x:Name="HeldBasketsButton" Content="Отложенные чеки" Click="OnHeldBaskets"
-                    Margin="0,0,6,0" AutomationProperties.AutomationId="HeldBaskets" />
-            <Button x:Name="BonusCardButton" Content="Карта покупателя" Click="OnBonusCard" IsEnabled="False"
-                    AutomationProperties.AutomationId="BonusCard" />
-            <Button x:Name="CheckCardPayment" Content="Проверить оплату" Click="OnCheckCardPayment" IsVisible="False"
-                    Margin="0,0,6,0" AutomationProperties.AutomationId="CheckCardPayment" />
-            <Button x:Name="CancelCardPayment" Content="Отменить оплату" Click="OnCancelCardPayment" IsVisible="False"
-                    AutomationProperties.AutomationId="CancelCardPayment" />
-          </WrapPanel>
-        </Grid>
-      </Grid>
-      <Expander x:Name="UserAdministration" Grid.Row="4" Header="Учётные записи" IsVisible="False"
-                AutomationProperties.AutomationId="UserAdministration">
-        <StackPanel Spacing="8">
-          <Grid ColumnDefinitions="*,*,Auto,Auto" ColumnSpacing="8">
-            <TextBox x:Name="NewLogin" PlaceholderText="Логин сотрудника" AutomationProperties.Name="Логин сотрудника"
-                     AutomationProperties.AutomationId="NewLogin" />
-            <TextBox x:Name="NewPassword" Grid.Column="1" PlaceholderText="Пароль" PasswordChar="●"
-                     AutomationProperties.Name="Пароль нового пользователя" AutomationProperties.AutomationId="NewPassword" />
-            <Button Grid.Column="2" Content="Найти" AutomationProperties.AutomationId="FindUser" Click="OnFindUser" />
-            <Button Grid.Column="3" Content="Новая запись" AutomationProperties.AutomationId="NewAccount" Click="OnNewAccount" />
-          </Grid>
-          <WrapPanel Orientation="Horizontal" AutomationProperties.Name="Роли сотрудника">
-            <CheckBox x:Name="CashierRole" Content="Кассир" Tag="cashier" IsChecked="True" Margin="0,0,10,0"
-                      AutomationProperties.AutomationId="CashierRole" />
-            <CheckBox x:Name="ClerkRole" Content="Товаровед" Tag="stock_clerk" Margin="0,0,10,0"
-                      AutomationProperties.AutomationId="ClerkRole" />
-            <CheckBox x:Name="AccountantRole" Content="Бухгалтер" Tag="accountant" Margin="0,0,10,0"
-                      AutomationProperties.AutomationId="AccountantRole" />
-            <CheckBox x:Name="ManagerRole" Content="Менеджер" Tag="manager" Margin="0,0,10,0"
-                      AutomationProperties.AutomationId="ManagerRole" />
-            <CheckBox x:Name="AdminRole" Content="Администратор" Tag="admin"
-                      AutomationProperties.AutomationId="AdminRole" />
-          </WrapPanel>
-          <Button x:Name="CreateUserButton" Content="Создать" AutomationProperties.AutomationId="CreateUser" Click="OnCreateUser" />
-          <Button x:Name="SaveRolesButton" Content="Сохранить роли" IsVisible="False"
-                  AutomationProperties.AutomationId="SaveRoles" Click="OnSaveRoles" />
         </StackPanel>
-      </Expander>
+      </ScrollViewer>
     </Grid>
-    <TextBlock x:Name="Message" Grid.Row="2" TextWrapping="Wrap" AutomationProperties.AutomationId="StockStatus" />
+    <TextBlock x:Name="Message" Grid.Row="1" TextWrapping="Wrap" AutomationProperties.AutomationId="StockStatus"/>
   </Grid>
 </Window>
