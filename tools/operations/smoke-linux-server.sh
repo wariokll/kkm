@@ -26,7 +26,7 @@ find_tool() {
     [[ -f "$candidate" && -x "$candidate" ]] || return 1
     realpath -e -- "$candidate"
 }
-for tool in initdb pg_ctl createdb; do
+for tool in initdb pg_ctl psql; do
     path=$(find_tool "$tool") || fail "missing PostgreSQL 17 tool: $tool (set PG_BIN or PATH)"
     version=$("$path" --version) || fail "cannot read $tool version"
     case $version in
@@ -89,12 +89,13 @@ import socket
 with socket.socket() as db, socket.socket() as app:
     db.bind(("127.0.0.1", 0))
     app.bind(("127.0.0.1", 0))
-    print(db.getsockname()[1], app.getsockname()[1], secrets.token_hex(32), secrets.token_hex(32))
+    print(db.getsockname()[1], app.getsockname()[1], *(secrets.token_hex(32) for _ in range(3)))
 PY
 )
-read -r dbport serverport db_password admin_password <<<"$configuration"
-printf '%s\n' "$db_password" >"$work/pgpass"
-clean_env timeout 35s "$initdb" -D "$work/pg" -U retail_smoke --auth=scram-sha-256 \
+read -r dbport serverport bootstrap_password db_password admin_password <<<"$configuration"
+unset configuration
+printf '%s\n' "$bootstrap_password" >"$work/pgpass"
+clean_env timeout 35s "$initdb" -D "$work/pg" -U smoke_bootstrap --auth=scram-sha-256 \
     --pwfile="$work/pgpass" --locale=C --encoding=UTF8 >"$work/pg-init.log" 2>&1 ||
     fail 'cannot initialize disposable PostgreSQL 17'
 rm -- "$work/pgpass"
@@ -103,20 +104,86 @@ pg_start() {
         -w -t 20 start >/dev/null 2>&1
 }
 pg_start || fail 'cannot start disposable PostgreSQL on loopback'
-clean_env PGPASSWORD="$db_password" PGCONNECT_TIMEOUT=3 timeout 10s "$createdb" -h 127.0.0.1 -p "$dbport" \
-    -U retail_smoke retail_smoke >/dev/null 2>&1 || fail 'cannot create disposable database'
+
+database_sql() {
+    local role=$1 password=$2 db=$3
+    shift 3
+    clean_env PGPASSWORD="$password" PGCONNECT_TIMEOUT=3 SMOKE_DB_PASSWORD="$db_password" \
+        timeout 10s "$psql" --no-psqlrc --no-password --quiet --tuples-only --no-align \
+        --set=ON_ERROR_STOP=1 -h 127.0.0.1 -p "$dbport" -U "$role" -d "$db" "$@"
+}
+bootstrap_sql() { database_sql smoke_bootstrap "$bootstrap_password" "$@"; }
+app_sql() { database_sql retail_smoke_app "$db_password" "$@"; }
+
+# The bootstrap superuser creates credentials and databases only inside this disposable cluster.
+# The packaged application will see only the restricted login.
+bootstrap_sql postgres >"$work/pg-roles.log" 2>&1 <<'SQL' || fail 'cannot provision restricted database role'
+\getenv app_password SMOKE_DB_PASSWORD
+CREATE ROLE retail_smoke_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
+    PASSWORD :'app_password';
+CREATE DATABASE retail_smoke OWNER retail_smoke_app;
+CREATE DATABASE retail_smoke_protected OWNER smoke_bootstrap;
+REVOKE CONNECT ON DATABASE postgres, template0, template1, retail_smoke_protected FROM PUBLIC;
+SQL
+role_check=$(app_sql retail_smoke 2>"$work/pg-check.log" <<'SQL'
+SELECT session_user = 'retail_smoke_app' AND rolcanlogin AND NOT
+       (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+   AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = pg_roles.oid)
+   AND ARRAY(SELECT datname::text FROM pg_database WHERE datdba = pg_roles.oid) = ARRAY['retail_smoke']
+   AND NOT EXISTS (SELECT FROM pg_database WHERE datname <> 'retail_smoke'
+                   AND has_database_privilege(session_user, datname, 'CONNECT'))
+FROM pg_roles WHERE rolname = session_user;
+SQL
+) || fail 'cannot verify restricted database role'
+[[ "$role_check" == t ]] || fail 'application role has unexpected database or cluster privileges'
 
 # Start the apphost directly, with no global .NET, site config, proxy, or integration credentials.
-(
-    cd -- "$work/home"
-    exec env -i PATH=/usr/bin:/bin HOME="$work/home" TMPDIR="$work" LC_ALL=C \
-        DOTNET_EnableDiagnostics=0 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_BUNDLE_EXTRACT_BASE_DIR="$work/bundle" \
-        JournalPort="$serverport" RetailAdmin__Login=admin RetailAdmin__Password="$admin_password" \
-        ConnectionStrings__Journal="Host=127.0.0.1;Port=$dbport;Username=retail_smoke;Database=retail_smoke;Password=$db_password;Timeout=2" \
-        "$server"
-) >"$work/server.log" 2>&1 &
-server_pid=$!
-unset configuration db_password admin_password
+start_server() {
+    local log=$1 db=$2
+    (
+        cd -- "$work/home"
+        exec env -i PATH=/usr/bin:/bin HOME="$work/home" TMPDIR="$work" LC_ALL=C \
+            DOTNET_EnableDiagnostics=0 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_BUNDLE_EXTRACT_BASE_DIR="$work/bundle" \
+            JournalPort="$serverport" RetailAdmin__Login=admin RetailAdmin__Password="$admin_password" \
+            ConnectionStrings__Journal="Host=127.0.0.1;Port=$dbport;Username=retail_smoke_app;Database=$db;Password=$db_password;Timeout=2" \
+            "$server"
+    ) >"$work/$log" 2>&1 &
+    server_pid=$!
+}
+
+expect_refused_start() {
+    local db=$1 log=$2 reason=$3
+    {
+        start_server "$log" "$db"
+        wait_server 150 || return 1
+        if wait "$server_pid"; then
+            server_pid=
+            return 1
+        fi
+        server_pid=
+    } 2>"$work/shell-$log" # Suppress the shell's diagnostic for the expected .NET abort.
+    ! grep -Fq 'Now listening on:' "$work/$log" && grep -Fq "42501: $reason" "$work/$log"
+}
+expect_refused_start retail_smoke_protected protected-start.log 'permission denied for database "retail_smoke_protected"' ||
+    fail 'expected the database to deny packaged server CONNECT with SQLSTATE 42501 before binding'
+printf 'PASS PostgreSQL 17: restricted application role owns only fixture database; protected database denied CONNECT (42501)\n'
+
+# Same application login, credentials and database as the positive test. Remove only
+# the schema's CREATE privilege and require the precise PostgreSQL authorization error.
+bootstrap_sql retail_smoke -c 'REVOKE CREATE ON SCHEMA public FROM pg_database_owner' \
+    >"$work/pg-deny-create.log" 2>&1 || fail 'cannot restrict the application schema for the negative startup'
+expect_refused_start retail_smoke denied-start.log 'permission denied for schema public' ||
+    fail 'expected startup to refuse schema creation with PostgreSQL SQLSTATE 42501 before binding'
+relations=$(app_sql retail_smoke -c "SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace" \
+    2>"$work/pg-schema.log") || fail 'cannot inspect database after refused startup'
+[[ "$relations" == 0 ]] || fail 'startup without privileges left schema objects'
+printf 'PASS PostgreSQL 17: missing schema CREATE refused startup (42501) before listening; no objects created\n'
+bootstrap_sql retail_smoke -c 'GRANT CREATE ON SCHEMA public TO pg_database_owner' \
+    >"$work/pg-allow-create.log" 2>&1 || fail 'cannot restore the fixture schema privilege'
+unset bootstrap_password
+
+start_server server.log retail_smoke
+unset admin_password
 # Verify this app reached its own bind before probing the port.
 started=false
 for attempt in {1..100}; do
@@ -141,6 +208,15 @@ health_is() {
 }
 health_is live 200 Healthy || fail 'expected HTTP/2 200 Healthy from /health/live'
 health_is ready 200 Healthy || fail 'expected HTTP/2 200 Healthy from /health/ready'
+schema_owner=$(app_sql retail_smoke 2>"$work/pg-migrated.log" <<'SQL'
+SELECT count(*) = 3 AND bool_and(pg_get_userbyid(relowner) = session_user)
+FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
+  AND relname IN ('audit_head', 'access_schema', 'inventory_schema');
+SQL
+) || fail 'cannot inspect migrated schema ownership'
+[[ "$schema_owner" == t ]] || fail 'expected the restricted application role to create the server tables'
+unset db_password
+printf 'PASS PostgreSQL 17: restricted application role initialized audit, access and inventory schema\n'
 printf 'PASS HTTP/2: live=200 ready=200\n'
 
 # Distinguish readiness from liveness with an outage of this private database.
