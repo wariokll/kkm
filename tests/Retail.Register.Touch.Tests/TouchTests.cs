@@ -8,6 +8,8 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Xunit;
 
+[assembly: AvaloniaTestApplication(typeof(Retail.Register.Desktop.Tests.TouchTests))]
+
 namespace Retail.Register.Desktop.Tests;
 
 public sealed class TouchTests
@@ -34,7 +36,7 @@ public sealed class TouchTests
     [Fact]
     public async Task NumericPanelAppliesVisibleDecimalWithoutRaisingEnterAndSupportsCancel()
     {
-        using var session = HeadlessUnitTestSession.StartNew(typeof(TouchTests));
+        var session = HeadlessUnitTestSession.GetOrStartForAssembly(typeof(TouchTests).Assembly);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         await session.Dispatch(async () =>
         {
@@ -82,7 +84,7 @@ public sealed class TouchTests
     [Fact]
     public async Task CatalogUsesTouchPaginationAndOnlyReturnsAnExplicitChoice()
     {
-        using var session = HeadlessUnitTestSession.StartNew(typeof(TouchTests));
+        var session = HeadlessUnitTestSession.GetOrStartForAssembly(typeof(TouchTests).Assembly);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         await session.Dispatch(async () =>
         {
@@ -116,7 +118,7 @@ public sealed class TouchTests
     [InlineData(640, 450)]
     public async Task CompactCheckoutKeepsCatalogBasketAndSeparatePaymentTargetsInView(int width, int height)
     {
-        using var session = HeadlessUnitTestSession.StartNew(typeof(TouchTests));
+        var session = HeadlessUnitTestSession.GetOrStartForAssembly(typeof(TouchTests).Assembly);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         await session.Dispatch(async () =>
         {

@@ -10,6 +10,8 @@ using Avalonia.VisualTree;
 using Retail.Register.Desktop;
 using Xunit;
 
+[assembly: AvaloniaTestApplication(typeof(Retail.Register.Desktop.Tests.TouchTests))]
+
 namespace Retail.Register.Desktop.Tests;
 
 public sealed partial class TouchTests
@@ -294,7 +296,9 @@ public sealed partial class TouchTests
 
     private static async Task Run(Func<string, TouchInput, CancellationToken, Task> test)
     {
-        using var session = HeadlessUnitTestSession.StartNew(typeof(TouchTests));
+        // Use Avalonia's assembly-owned dispatcher. The default PerTest isolation
+        // still sets up and tears down the application for every dispatched scenario.
+        var session = HeadlessUnitTestSession.GetOrStartForAssembly(typeof(TouchTests).Assembly);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var data = Directory.CreateTempSubdirectory("retail-touch-");
         var previousData = Environment.GetEnvironmentVariable("RETAIL_REGISTER_DATA");
