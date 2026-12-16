@@ -11,6 +11,7 @@
     <Project Path="tools/Retail.BackOffice/Retail.BackOffice.csproj" />
     <Project Path="tools/Retail.Benchmarks/Retail.Benchmarks.csproj" />
     <Project Path="tools/Retail.Provision/Retail.Provision.csproj" />
+    <Project Path="tools/Retail.MarkedExpiry.FixtureHost/Retail.MarkedExpiry.FixtureHost.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Retail.BackOffice.Desktop.Tests/Retail.BackOffice.Desktop.Tests.csproj" />

@@ -172,6 +172,15 @@ if (args is ["marking-receipt", var receiptEndpoint, var receiptGis, var receipt
     return 0;
 }
 
+if (args is ["marked-expiry", var markedExpiryEndpoint, var expiryGis, var expiryPiot]
+    && PositiveNumber(expiryGis, out var expiryGisPort) && expiryGisPort <= 65535
+    && PositiveNumber(expiryPiot, out var expiryPiotPort) && expiryPiotPort <= 65535
+    && Uri.TryCreate(markedExpiryEndpoint, UriKind.Absolute, out var markedExpiryAddress))
+{
+    await MarkedExpiryScenario.RunAsync(markedExpiryAddress, expiryGisPort, expiryPiotPort);
+    return 0;
+}
+
 if (args is [var egaisMode, var egaisEndpoint, var utmPort] && egaisMode is ("egais-inbox" or "egais-schedule")
     && PositiveNumber(utmPort, out var port) && port <= 65535
     && Uri.TryCreate(egaisEndpoint, UriKind.Absolute, out var egaisAddress))
@@ -251,6 +260,7 @@ Console.Error.WriteLine("""
       marking-age-legacy-lab <http://127.0.0.1:port> <local-piot-emulator-port>
       marking-write-off <address> <local-gis-mt-emulator-port>
       marking-receipt <address> <local-gis-mt-emulator-port> <local-piot-emulator-port>
+      marked-expiry <address> <local-gis-mt-emulator-port> <local-piot-emulator-port>
       egais-inbox <address> <local-utm-emulator-port>
       egais-schedule <address> <local-utm-emulator-port>
       inventory-load <address> <product-count> <document-count-per-type> <concurrency>

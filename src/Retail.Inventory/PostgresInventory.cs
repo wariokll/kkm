@@ -6,7 +6,7 @@ using Retail.Inventory.V1;
 
 namespace Retail.Inventory;
 
-internal sealed partial class PostgresInventory(NpgsqlDataSource dataSource, PostgresAuditJournal audit) : IInventoryEgaisReceipts
+internal sealed partial class PostgresInventory(NpgsqlDataSource dataSource, PostgresAuditJournal audit, MarkedSaleExpiry markedSaleExpiry) : IInventoryEgaisReceipts
 {
     private readonly NpgsqlDataSource _dataSource = dataSource;
     private const string LockWrites = "SELECT pg_advisory_xact_lock(18750, 1);";

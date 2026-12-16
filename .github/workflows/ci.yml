@@ -285,6 +285,40 @@ jobs:
           RETAIL_REPORT_OUT="$(mktemp -d)"
           RetailReports__Connection="$ConnectionStrings__Journal" dotnet run --project tools/Retail.BackOffice -c Release --no-build -- replay-stock "$RETAIL_REPORT_OUT/replay"
 
+      - name: Check opt-in expiry at marking authorization with midnight and write-lock barriers
+        shell: bash
+        run: |
+          ulimit -c 0
+          if timeout 15s env "JournalPort=5081" \
+            "RetailMarkedSaleExpiry__WarehouseTimeZones__019aba91-7d00-7c5b-8517-a4340d550e6d=Russian Standard Time" \
+            dotnet src/Retail.Server/bin/Release/net10.0/Retail.Server.dll > marked-expiry-invalid.log 2>&1; then
+            echo "Production server accepted an invalid IANA time zone."
+            exit 1
+          fi
+          grep -F 'explicit IANA Area/Location time zone' marked-expiry-invalid.log
+          clock="$(mktemp)"
+          printf '%s' '2031-02-14T20:59:59.0000000+00:00' > "$clock"
+          export RETAIL_MARKED_EXPIRY_TEST_CLOCK="$clock"
+          env "JournalPort=5081" "Integrations__Piot__StoreTimeZone=Etc/UTC" \
+            "RetailMarkedSaleExpiry__WarehouseTimeZones__019aba91-7d00-7c5b-8517-a4340d550e6d=Europe/Moscow" \
+            dotnet tools/Retail.MarkedExpiry.FixtureHost/bin/Release/net10.0/Retail.MarkedExpiry.FixtureHost.dll "$clock" > marked-expiry.log 2>&1 &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" 2>/dev/null || true; rm -f "$clock"' EXIT
+          for attempt in {1..30}; do
+            if (: > /dev/tcp/127.0.0.1/5081) 2>/dev/null; then
+              break
+            fi
+            if ! kill -0 "$fixture_pid" 2>/dev/null; then
+              cat marked-expiry.log
+              exit 1
+            fi
+            sleep 1
+          done
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- marked-expiry http://127.0.0.1:5081 5095 5094; then
+            cat marked-expiry.log
+            exit 1
+          fi
+
   windows-release:
     if: github.event_name == 'workflow_dispatch'
     needs: [build, journal]

@@ -90,6 +90,10 @@ internal sealed partial class PostgresInventory
 
             await CheckRegisterSalePricingAsync(transaction, request.Sale.Pricing, lines, token);
             var allocations = await AllocateMarkedSaleAsync(transaction, warehouse, lines, request.Marks, identities, token);
+            if (allocations is null)
+            {
+                return new PrepareMarkedSaleReply { RejectionReason = "expired" };
+            }
             reply.AuthorizationId = Guid.CreateVersion7().ToString();
             await using var insert = Command(transaction, """
                 INSERT INTO inventory_marked_sale(receipt_id, cashier_id, register_id, request, response)
@@ -110,7 +114,7 @@ internal sealed partial class PostgresInventory
         }, token);
     }
 
-    private static async Task<List<StockAllocation>> AllocateMarkedSaleAsync(NpgsqlTransaction transaction, Guid warehouse,
+    private async Task<List<StockAllocation>?> AllocateMarkedSaleAsync(NpgsqlTransaction transaction, Guid warehouse,
         SaleLineData[] lines, IReadOnlyList<RegisterMarkingCode> scans, string[] identities, CancellationToken token)
     {
         var known = await ReadReceivedCodesAsync(transaction, identities, token);
@@ -122,6 +126,15 @@ internal sealed partial class PostgresInventory
                 throw Failure(StatusCode.FailedPrecondition, "A received marking code belongs to a different warehouse or product.");
             }
         }
+        // The acquired write lock and exact lot/date lookup both precede the clock
+        // read. The recorded date itself is included.
+        if (known.Count != 0 && markedSaleExpiry.Zone(warehouse) is { } zone
+            && await EarliestRecordedExpiryAsync(transaction, known.Values.Select(code => code.Lot).Distinct().ToArray(), token)
+                is { } recordedExpiry && recordedExpiry < markedSaleExpiry.LocalDate(zone))
+        {
+            return null;
+        }
+
         var tracked = known.Values.GroupBy(code => (code.Product, code.Lot))
             .Select(group => new MovementLine(new SaleLineData(group.Key.Product, group.Count() * 1000L), group.Key.Lot)).ToArray();
         var trackedQuantity = tracked.ToLookup(line => line.Item.Product);
@@ -134,6 +147,16 @@ internal sealed partial class PostgresInventory
             allocations.AddRange(await AllocateStockAsync(transaction, warehouse, tracked, token, trackedMarkingLots: true));
         }
         return allocations;
+    }
+
+    private static async Task<DateOnly?> EarliestRecordedExpiryAsync(NpgsqlTransaction transaction, long[] lots,
+        CancellationToken token)
+    {
+        // These are the exact accepted KM-to-lot IDs, not FIFO lots for the SKU.
+        await using var query = Command(transaction, "SELECT min(expiration_date) FROM inventory_lot WHERE id = ANY($1);", lots);
+        await using var rows = await query.ExecuteReaderAsync(token);
+        await rows.ReadAsync(token);
+        return rows.IsDBNull(0) ? null : rows.GetFieldValue<DateOnly>(0);
     }
 
     private static async Task<RegisterMarkingItem[]> ValidateMarkingPreparationAsync(NpgsqlTransaction transaction, Guid receipt,

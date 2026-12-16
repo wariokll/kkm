@@ -13,5 +13,8 @@
     <Compile Include="../Shared/MarkingDataMatrix.cs" Link="MarkingDataMatrix.cs" />
     <Protobuf Include="../../contracts/egais.proto" ProtoRoot="../../contracts" GrpcServices="Server" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Retail.MarkedExpiry.FixtureHost" />
+  </ItemGroup>
 </Project>
 

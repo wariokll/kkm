@@ -6,6 +6,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Google.Protobuf" />
     <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="Npgsql" />
     <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
     <Protobuf Include="../../contracts/events.proto" GrpcServices="Client" />
     <Protobuf Include="../../contracts/audit.proto" GrpcServices="Client" />

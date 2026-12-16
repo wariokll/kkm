@@ -167,11 +167,26 @@ def run(args, work, results):
                                           f"Username={pg_user};Password={password}",
             "JournalPort": str(api),
         }
-        server = ROOT / "src/Retail.Server/bin/Release/net10.0/Retail.Server.dll"
+        server = ["dotnet", ROOT / "src/Retail.Server/bin/Release/net10.0/Retail.Server.dll"]
+        if "marked-expiry" in args.selected:
+            # This override is not part of the production server or deployment packages.
+            clock = work / "marked-expiry-clock"
+            clock.write_text("2031-02-14T20:59:59.0000000+00:00", encoding="ascii")
+            warehouse_zone = "RetailMarkedSaleExpiry__WarehouseTimeZones__019aba91-7d00-7c5b-8517-a4340d550e6d"
+            invalid_env = server_env | {warehouse_zone: "Russian Standard Time"}
+            invalid = sp.run(server, cwd=work, env=invalid_env, timeout=15, capture_output=True, text=True)
+            if invalid.returncode == 0 or "explicit IANA Area/Location time zone" not in invalid.stderr:
+                raise RuntimeError("The production server did not reject an invalid warehouse time zone before running.")
+            print("Invalid marking-expiry time zone: refused by the production server before serving.", flush=True)
+            server_env[warehouse_zone] = "Europe/Moscow"
+            server_env["Integrations__Piot__StoreTimeZone"] = "Etc/UTC"
+            client["RETAIL_MARKED_EXPIRY_TEST_CLOCK"] = str(clock)
+            client["ConnectionStrings__Journal"] = server_env["ConnectionStrings__Journal"]
+            server = ["dotnet", ROOT / "tools/Retail.MarkedExpiry.FixtureHost/bin/Release/net10.0/Retail.MarkedExpiry.FixtureHost.dll", clock]
         benchmark = ROOT / "tools/Retail.Benchmarks/bin/Release/net10.0/Retail.Benchmarks.dll"
         extra = {"server": (300, 4), "marking-check": (piot,), "marking-write-off": (gis,),
-                 "marking-receipt": (gis, piot), "egais-inbox": (utm,), "egais-schedule": (schedule,)}
-        process = sp.Popen(["dotnet", server], env=server_env, cwd=work)
+                 "marking-receipt": (gis, piot), "marked-expiry": (gis, piot), "egais-inbox": (utm,), "egais-schedule": (schedule,)}
+        process = sp.Popen(server, env=server_env, cwd=work)
         try:
             wait_for_server(process, api)
             for name in args.selected:
@@ -226,7 +241,7 @@ def run(args, work, results):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--only", action="append", choices=("register", *SCENARIOS, "reception"),
+    selection.add_argument("--only", action="append", choices=("register", *SCENARIOS, "reception", "marked-expiry"),
                            help="run a subset; may be supplied more than once")
     selection.add_argument("--extra", action="append", default=[], choices=["reception"],
                            help="additional gRPC scenario from the integrated branch")
@@ -235,6 +250,8 @@ def main():
     parser.add_argument("--report", type=Path, help="new JSON report path; existing files are not replaced")
     args = parser.parse_args()
     args.selected = list(dict.fromkeys(args.only or ("register", *SCENARIOS, *args.extra)))
+    if "marked-expiry" in args.selected and len(args.selected) != 1:
+        parser.error("marked-expiry uses an isolated fixture host and must run alone")
     if args.report and args.report.exists():
         parser.error("report already exists")
     results = []
