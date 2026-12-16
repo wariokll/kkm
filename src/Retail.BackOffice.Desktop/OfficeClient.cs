@@ -1,3 +1,4 @@
+using System.Globalization;
 using Grpc.Core;
 using Grpc.Net.Client;
 using Retail.Access.V1;
@@ -56,9 +57,11 @@ internal sealed partial class OfficeClient : IAsyncDisposable
             throw new FormatException("Нет доступа к АРМ. Нужна роль товароведа или бухгалтера.");
     }
 
-    internal async Task CheckSessionAsync()
+    internal Task CheckSessionAsync() => CheckSessionAsync(Call);
+
+    private async Task CheckSessionAsync(CallOptions options)
     {
-        var current = await accounts.GetCurrentUserAsync(new(), Call);
+        var current = await accounts.GetCurrentUserAsync(new(), options);
         if (current.Id != User.Id || OfficeRights.For(current.Roles) != Rights || current.Roles.Contains("admin") != CanManageRegisterAccess)
             throw new RpcException(new Status(StatusCode.Unauthenticated, "Role changed"));
     }
@@ -88,6 +91,26 @@ internal sealed partial class OfficeClient : IAsyncDisposable
             request.AfterRevision = page.NextRevision;
             request.CacheEpoch = page.CacheEpoch;
         }
+    }
+
+    internal async Task<StockExpiryReply> StockExpiryAsync(string warehouse, string product, DateOnly operationalDate,
+        CancellationToken cancellationToken)
+    {
+        // Unlike a document operation, this read must not disable changing the selection.
+        var options = Call.WithCancellationToken(cancellationToken);
+        await CheckSessionAsync(options);
+        var date = operationalDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var reply = await StockApi.GetStockExpiryAsync(new()
+        {
+            WarehouseId = warehouse, ProductId = product, OperationalDate = date, Scope = StockExpiryScope.AllAccountedLots
+        }, options);
+        if (reply.Scope != StockExpiryScope.AllAccountedLots || reply.OperationalDate != date
+            || reply.DatedNotExpiredQuantityMilli < 0 || reply.ExpiredQuantityMilli < 0
+            || reply.UndatedQuantityMilli < 0 || reply.EgaisSourceLineHeldQuantityMilli < 0)
+        {
+            throw new InvalidDataException("Invalid stock expiry result.");
+        }
+        return reply;
     }
 
     internal async Task<ReceptionRecord[]> ReceiptsAsync(string warehouse)

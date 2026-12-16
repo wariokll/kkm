@@ -33,7 +33,7 @@ public partial class OfficeWindow : Window
         Rows.TextChanged += (_, _) => ResetPreview();
         Reason.TextChanged += (_, _) => ResetPreview();
         Search.TextChanged += (_, _) => FilterStock();
-        Balances.SelectionChanged += (_, _) => Lots.ItemsSource = null;
+        InitializeStockExpiry();
         ReceptionFilter.ItemsSource = new[] { "Все документы", "Требуют действия" };
         ReceptionFilter.SelectedIndex = 0;
         ReceptionFilter.SelectionChanged += (_, _) => RefreshReceptionView();
@@ -179,6 +179,7 @@ public partial class OfficeWindow : Window
 
     private void ClearWarehouse()
     {
+        CancelStockExpiry();
         Rows.Text = Reason.Text = Search.Text = "";
         ResetPreview();
         ClearReceptionJournal();

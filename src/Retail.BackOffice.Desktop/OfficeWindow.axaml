@@ -82,19 +82,62 @@
             </Grid>
           </TabItem>
           <TabItem Header="Остатки и партии">
-            <Grid RowDefinitions="Auto,*,Auto,0.65*" RowSpacing="12" Margin="0,14,0,0">
-              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <Grid RowDefinitions="Auto,*,Auto,0.65*" ColumnDefinitions="*,310" RowSpacing="12" ColumnSpacing="14" Margin="0,14,0,0">
+              <Grid Grid.ColumnSpan="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                 <TextBox x:Name="Search" PlaceholderText="Название или штрихкод" AutomationProperties.Name="Поиск по остаткам"/>
                 <Button Grid.Column="1" Content="Загрузить остатки" Click="LoadStock" AutomationProperties.AutomationId="LoadStock"/>
                 <Button Grid.Column="2" Content="Сохранить CSV" Click="ExportStock"/>
               </Grid>
-              <ListBox x:Name="Balances" Grid.Row="1" AutomationProperties.Name="Остатки товаров"/>
-              <StackPanel Grid.Row="2" Spacing="8" Orientation="Horizontal">
-                <Button Content="Партии и сроки годности" Click="LoadLots"/>
-                <ComboBox Width="220" x:Name="LabelPrice" PlaceholderText="Тип цены" AutomationProperties.Name="Тип цены для ценника"/>
-                <Button Content="Ценник для печати" Click="SaveLabel"/>
-              </StackPanel>
-              <ListBox Grid.Row="3" x:Name="Lots" AutomationProperties.Name="Сроки годности"/>
+              <ListBox x:Name="Balances" Grid.Row="1" AutomationProperties.Name="Учётные остатки товаров"/>
+              <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                <Button Content="Учётные партии" Click="LoadLots" AutomationProperties.AutomationId="LoadLots"/>
+                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" MaxWidth="220" x:Name="LabelPrice"
+                          PlaceholderText="Тип цены" AutomationProperties.Name="Тип цены для ценника"/>
+                <Button Grid.Column="2" Content="Ценник для печати" Click="SaveLabel"/>
+              </Grid>
+              <ListBox Grid.Row="3" x:Name="Lots" AutomationProperties.Name="Учётные партии и их сроки"/>
+              <ScrollViewer Grid.Row="1" Grid.RowSpan="3" Grid.Column="1" VerticalScrollBarVisibility="Auto"
+                            HorizontalScrollBarVisibility="Disabled" x:Name="StockExpiryPanel">
+                <Border Padding="14,12" BorderThickness="1" BorderBrush="#83968E" CornerRadius="8" VerticalAlignment="Top">
+                  <StackPanel Spacing="8">
+                    <TextBlock Text="Свободный остаток" Classes="heading"/>
+                    <TextBlock x:Name="ExpiryProduct" IsVisible="False" FontWeight="SemiBold" MaxLines="2"
+                               TextWrapping="Wrap" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="Все учётные партии · без удержаний" Classes="caption"/>
+                    <TextBlock Text="Дата для сравнения сроков" Classes="caption"/>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                      <DatePicker x:Name="ExpiryDate" DayFormat="dd" MonthFormat="MM" YearFormat="yyyy" MinHeight="44"
+                                  AutomationProperties.Name="Дата сравнения сроков годности" AutomationProperties.AutomationId="ExpiryDate"/>
+                      <Button Grid.Column="1" x:Name="RefreshExpiry" Content="Обновить" MinHeight="44" Padding="8,4"
+                              IsEnabled="False" Click="ReloadStockExpiry" AutomationProperties.AutomationId="RefreshExpiry"
+                              AutomationProperties.Name="Обновить свободный остаток"/>
+                    </Grid>
+                    <TextBlock x:Name="ExpiryNotice" Classes="caption" AutomationProperties.LiveSetting="Polite"/>
+                    <StackPanel x:Name="ExpiryValues" IsVisible="False" Spacing="5" AutomationProperties.LiveSetting="Polite">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <TextBlock Text="Срок не истёк"/>
+                        <TextBlock Grid.Column="1" x:Name="ExpiryNotExpired" FontWeight="SemiBold"/>
+                      </Grid>
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <TextBlock Text="Срок истёк"/>
+                        <TextBlock Grid.Column="1" x:Name="ExpiryExpired" FontWeight="SemiBold"/>
+                      </Grid>
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <TextBlock Text="Без даты"/>
+                        <TextBlock Grid.Column="1" x:Name="ExpiryUndated" FontWeight="SemiBold"/>
+                      </Grid>
+                      <StackPanel x:Name="ExpiryEgaisGroup" IsVisible="False" Spacing="3" Margin="0,7,0,0">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                          <TextBlock Text="Удержано ЕГАИС"/>
+                          <TextBlock Grid.Column="1" x:Name="ExpiryEgaisHeld" FontWeight="SemiBold"/>
+                        </Grid>
+                        <TextBlock Text="Остаток по строке поступления, не число марок." Classes="caption"/>
+                      </StackPanel>
+                    </StackPanel>
+                    <TextBlock Classes="caption" Text="Расчёт по текущему остатку, не по истории. Партия просрочена со следующего дня после окончания срока. Срок на упаковке проверьте отдельно."/>
+                  </StackPanel>
+                </Border>
+              </ScrollViewer>
             </Grid>
           </TabItem>
           <TabItem x:Name="Operations" Header="Складские операции">

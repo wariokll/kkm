@@ -29,6 +29,7 @@ public partial class OfficeWindow
     {
         var data = Filtered().Select(r => new Choice<StockItem>(r,
             $"{r.QuantityMilli / 1000m:0.###} {r.UnitSymbol}   ·   {r.Name}   ·   {r.Barcode}")).ToArray();
+        Balances.SelectedIndex = -1;
         Balances.ItemsSource = data;
         Lots.ItemsSource = null;
         if (stock.Length != 0 || active != null) StatusLine.Text = $"Показано позиций: {data.Length} из {stock.Length}.";
@@ -46,7 +47,7 @@ public partial class OfficeWindow
             return $"{expiry}   ·   партия {l.LotId}   ·   {l.QuantityMilli / 1000m:0.###} × {l.UnitCostKopecks / 100m:N2} ₽";
         }).ToArray();
         Lots.ItemsSource = rows;
-        StatusLine.Text = $"{Selected.Name}: партий {rows.Length}, суммарный остаток {balance.QuantityMilli / 1000m:0.###}.";
+        StatusLine.Text = $"{Selected.Name}: партий {rows.Length}, учётный остаток {balance.QuantityMilli / 1000m:0.###}.";
     });
 
     private async Task Save(string name, string text)
