@@ -141,6 +141,14 @@ if (args is ["marking-check", var markingEndpoint, var piotPort]
     return 0;
 }
 
+if (args is ["marking-age-legacy-lab", var legacyMarkingEndpoint, var legacyPiotPort]
+    && PositiveNumber(legacyPiotPort, out var legacyMarkingPort) && legacyMarkingPort <= 65535
+    && Uri.TryCreate(legacyMarkingEndpoint, UriKind.Absolute, out var legacyMarkingAddress))
+{
+    await MarkingCheckScenario.RunLegacyAgeLabAsync(legacyMarkingAddress, legacyMarkingPort);
+    return 0;
+}
+
 if (args is ["marking-write-off", var writeOffEndpoint, var gisPort]
     && PositiveNumber(gisPort, out var gisMtPort) && gisMtPort <= 65535
     && Uri.TryCreate(writeOffEndpoint, UriKind.Absolute, out var writeOffAddress))
@@ -233,6 +241,7 @@ Console.Error.WriteLine("""
       card-crash <address>
       integration-exchange <address>
       marking-check <address> <local-piot-emulator-port>
+      marking-age-legacy-lab <http://127.0.0.1:port> <local-piot-emulator-port>
       marking-write-off <address> <local-gis-mt-emulator-port>
       marking-receipt <address> <local-gis-mt-emulator-port> <local-piot-emulator-port>
       egais-inbox <address> <local-utm-emulator-port>

@@ -7,7 +7,7 @@ using Retail.Inventory.V1;
 using Retail.Marking.V1;
 using Retail.Register;
 
-internal static class MarkingCheckScenario
+internal static partial class MarkingCheckScenario
 {
     public static async Task RunAsync(Uri address, int port)
     {
