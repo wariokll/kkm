@@ -21,6 +21,7 @@ internal sealed partial class OfficeClient : IAsyncDisposable
     internal readonly Commercial.CommercialClient Pricing;
     internal readonly ReceptionDesk.ReceptionDeskClient Reception;
     private Metadata? token;
+    internal Uri Endpoint { get; }
     internal User User { get; private set; } = new();
     internal OfficeRights Rights => OfficeRights.For(User.Roles);
     internal CallOptions Call => new(token, DateTime.UtcNow.AddSeconds(15), operation);
@@ -36,11 +37,12 @@ internal sealed partial class OfficeClient : IAsyncDisposable
         return uri;
     }
 
-    internal OfficeClient(string server)
+    internal OfficeClient(string server, HttpMessageHandler? transport = null)
     {
-        channel = GrpcChannel.ForAddress(ValidateEndpoint(server), new GrpcChannelOptions
+        Endpoint = ValidateEndpoint(server);
+        channel = GrpcChannel.ForAddress(Endpoint, new GrpcChannelOptions
         {
-            HttpHandler = new SocketsHttpHandler { AllowAutoRedirect = false }
+            HttpHandler = transport ?? new SocketsHttpHandler { AllowAutoRedirect = false }, DisposeHttpClient = true
         });
         accounts = new(channel);
         StockApi = new(channel);
@@ -59,7 +61,7 @@ internal sealed partial class OfficeClient : IAsyncDisposable
 
     internal Task CheckSessionAsync() => CheckSessionAsync(Call);
 
-    private async Task CheckSessionAsync(CallOptions options)
+    internal async Task CheckSessionAsync(CallOptions options)
     {
         var current = await accounts.GetCurrentUserAsync(new(), options);
         if (current.Id != User.Id || OfficeRights.For(current.Roles) != Rights || current.Roles.Contains("admin") != CanManageRegisterAccess)

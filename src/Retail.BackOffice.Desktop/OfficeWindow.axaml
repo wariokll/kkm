@@ -95,7 +95,12 @@
                           PlaceholderText="Тип цены" AutomationProperties.Name="Тип цены для ценника"/>
                 <Button Grid.Column="2" Content="Ценник для печати" Click="SaveLabel"/>
               </Grid>
-              <ListBox Grid.Row="3" x:Name="Lots" AutomationProperties.Name="Учётные партии и их сроки"/>
+              <Grid Grid.Row="3" RowDefinitions="*,Auto" RowSpacing="7">
+                <ListBox x:Name="Lots" AutomationProperties.Name="Учётные партии и их сроки"/>
+                <Button Grid.Row="1" x:Name="StartLotWriteOff" Content="Списать выбранную партию…" HorizontalAlignment="Right"
+                        MinHeight="44" IsVisible="False" IsEnabled="False" Click="OpenLotWriteOff"
+                        AutomationProperties.AutomationId="StartLotWriteOff"/>
+              </Grid>
               <ScrollViewer Grid.Row="1" Grid.RowSpan="3" Grid.Column="1" VerticalScrollBarVisibility="Auto"
                             HorizontalScrollBarVisibility="Disabled" x:Name="StockExpiryPanel">
                 <Border Padding="14,12" BorderThickness="1" BorderBrush="#83968E" CornerRadius="8" VerticalAlignment="Top">

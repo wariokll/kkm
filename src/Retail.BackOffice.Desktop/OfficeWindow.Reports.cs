@@ -31,24 +31,34 @@ public partial class OfficeWindow
             $"{r.QuantityMilli / 1000m:0.###} {r.UnitSymbol}   ·   {r.Name}   ·   {r.Barcode}")).ToArray();
         Balances.SelectedIndex = -1;
         Balances.ItemsSource = data;
-        Lots.ItemsSource = null;
+        ClearLotList();
         if (stock.Length != 0 || active != null) StatusLine.Text = $"Показано позиций: {data.Length} из {stock.Length}.";
     }
 
     private void LoadLots(object? sender, RoutedEventArgs e) => Run(async () =>
     {
-        var balance = await Api.StockApi.GetBalanceAsync(new() { WarehouseId = Location, ProductId = Selected.ProductId }, Api.Call);
+        var warehouse = Location;
+        var product = Selected;
+        var balance = await Api.StockApi.GetBalanceAsync(new() { WarehouseId = warehouse, ProductId = product.ProductId }, Api.Call);
+        ShowLots(warehouse, product, balance);
+    });
+
+    private void ShowLots(string warehouse, StockItem product, GetBalanceReply balance)
+    {
         var today = DateOnly.FromDateTime(DateTime.Today);
         var rows = balance.Lots.OrderBy(l => l.ExpirationDate == "").ThenBy(l => l.ExpirationDate).Select(l =>
         {
             var expiry = DateOnly.TryParseExact(l.ExpirationDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end)
                 ? (end < today ? "Просрочено" : end == today ? "Истекает сегодня" : $"Осталось дней: {end.DayNumber - today.DayNumber}")
                     + $"   ·   {end:dd.MM.yyyy}" : "Срок не задан";
-            return $"{expiry}   ·   партия {l.LotId}   ·   {l.QuantityMilli / 1000m:0.###} × {l.UnitCostKopecks / 100m:N2} ₽";
+            return new Choice<StockLot>(l,
+                $"{expiry}   ·   партия {l.LotId}   ·   {l.QuantityMilli / 1000m:0.###} × {l.UnitCostKopecks / 100m:N2} ₽");
         }).ToArray();
+        lotsFor = (warehouse, product.ProductId);
         Lots.ItemsSource = rows;
-        StatusLine.Text = $"{Selected.Name}: партий {rows.Length}, учётный остаток {balance.QuantityMilli / 1000m:0.###}.";
-    });
+        UpdateLotWriteOffAction();
+        StatusLine.Text = $"{product.Name}: партий {rows.Length}, учётный остаток {balance.QuantityMilli / 1000m:0.###}.";
+    }
 
     private async Task Save(string name, string text)
     {

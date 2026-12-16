@@ -17,7 +17,7 @@ public partial class OfficeWindow
         ExpiryDate.SelectedDateChanged += async (_, _) => await RefreshStockExpiryAsync();
         Balances.SelectionChanged += async (_, _) =>
         {
-            Lots.ItemsSource = null;
+            ClearLotList();
             await RefreshStockExpiryAsync();
         };
         Closed += (_, _) => CancelStockExpiry();

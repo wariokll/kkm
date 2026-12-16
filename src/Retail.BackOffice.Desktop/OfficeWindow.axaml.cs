@@ -13,6 +13,7 @@ public partial class OfficeWindow : Window
         public override string ToString() => Label;
     }
 
+    private readonly Func<string, OfficeClient> createClient;
     private OfficeClient? session;
     private OfficeClient Api => session ?? throw new FormatException("Выполните вход.");
     private CancellationTokenSource? active;
@@ -21,9 +22,13 @@ public partial class OfficeWindow : Window
     private string Location => (Warehouse.SelectedItem as Choice<string>)?.Value ?? throw new FormatException("Выберите склад.");
     private Operation ActionKind => (Operation)Kind.SelectedIndex;
 
-    public OfficeWindow()
+    public OfficeWindow() : this(server => new OfficeClient(server)) { }
+
+    internal OfficeWindow(Func<string, OfficeClient> createClient)
     {
+        this.createClient = createClient;
         InitializeComponent();
+        Lots.SelectionChanged += (_, _) => UpdateLotWriteOffAction();
         Kind.ItemsSource = new[] { "Поступление", "Инвентаризация", "Списание", "Переоценка и уценка" };
         Kind.SelectionChanged += (_, _) => FormChanged();
         Kind.SelectedIndex = 0;
@@ -120,7 +125,7 @@ public partial class OfficeWindow : Window
     {
         var password = Password.Text ?? "";
         Password.Text = "";
-        session = new OfficeClient(Server.Text?.Trim() ?? "");
+        session = createClient(Server.Text?.Trim() ?? "");
         try
         {
             Api.SetToken(active!.Token);
@@ -136,6 +141,7 @@ public partial class OfficeWindow : Window
             if (prices.PriceTypes.Count == 1) LabelPrice.SelectedIndex = PriceType.SelectedIndex = 0;
             var roles = Api.Rights;
             Operations.IsVisible = roles.Clerk;
+            UpdateLotWriteOffAction();
             RegisterAccessPage.IsVisible = Api.CanManageRegisterAccess;
             Identity.Text = $"{Api.User.Login}  ·  " + (roles.Clerk && roles.Accountant ? "Товаровед и бухгалтер"
                 : roles.Clerk ? "Товаровед" : "Бухгалтер");
@@ -163,6 +169,7 @@ public partial class OfficeWindow : Window
     {
         var old = session;
         session = null;
+        UpdateLotWriteOffAction();
         LoginPanel.IsVisible = true;
         Desk.IsVisible = false;
         RegisterAccessPage.IsVisible = false;
@@ -185,7 +192,6 @@ public partial class OfficeWindow : Window
         ClearReceptionJournal();
         stock = [];
         FilterStock();
-        Lots.ItemsSource = null;
         StatusLine.Text = "Обновите данные выбранного склада.";
     }
 
