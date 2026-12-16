@@ -27,12 +27,12 @@ internal sealed partial class AccountStore
     }
 
     private static async Task<string> AddRegisterReceiptKeyAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        Guid user, Guid register, byte[] publicKey, CancellationToken token)
+        Guid user, Guid register, byte[] publicKey, CancellationToken token, bool pin = false)
     {
         var id = Guid.CreateVersion7();
         await using var insert = Command(connection, transaction, """
-            INSERT INTO access_register_receipt_key (id, user_id, register_id, public_key) VALUES ($1, $2, $3, $4);
-            """, id, user, register, publicKey);
+            INSERT INTO access_register_receipt_key (id, user_id, register_id, public_key, from_pin) VALUES ($1, $2, $3, $4, $5);
+            """, id, user, register, publicKey, pin);
         await insert.ExecuteNonQueryAsync(token);
         return id.ToString();
     }
@@ -43,7 +43,7 @@ internal sealed partial class AccountStore
         await using var lookup = Command(connection, null, """
             SELECT k.user_id, k.public_key FROM access_register_receipt_key k
             WHERE k.id = $1 AND k.register_id = $2 AND EXISTS (
-                SELECT 1 FROM access_user_role r WHERE r.user_id = k.user_id AND r.role IN ('cashier', 'admin')
+                SELECT 1 FROM access_user_role r WHERE r.user_id = k.user_id AND (r.role = 'cashier' OR (r.role = 'admin' AND NOT k.from_pin))
             );
             """, keyId, register);
         await using var row = await lookup.ExecuteReaderAsync(token);

@@ -114,6 +114,16 @@ public class OfficeTests
         Assert.Equal("\"'=1+1\"", OfficeWindow.CsvField("=1+1"));
     }
 
+    [Fact]
+    public async Task CashierAccessAdministrationRequiresAnAdminSession()
+    {
+        await using var api = new OfficeClient("http://127.0.0.1:5080");
+        Assert.False(api.CanManageRegisterAccess);
+        await Assert.ThrowsAsync<FormatException>(() => api.CreateRegisterEmployeeAsync("demo", "synthetic-password", ["cashier"]));
+        await Assert.ThrowsAsync<FormatException>(() => api.SetRegisterPinAsync(Guid.NewGuid().ToString(), "Демо", "001"));
+        await Assert.ThrowsAsync<FormatException>(() => api.ProvisionRegisterTerminalAsync(Guid.NewGuid()));
+    }
+
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<OfficeApp>().UseHeadless(new());
 
     [Fact]
@@ -128,6 +138,9 @@ public class OfficeTests
             try
             {
                 Assert.True(window.FindControl<StackPanel>("LoginPanel")!.IsVisible);
+                Assert.False(window.FindControl<TabItem>("RegisterAccessPage")!.IsVisible);
+                Assert.NotEqual('\0', window.FindControl<TextBox>("RegisterEmployeePin")!.PasswordChar);
+                Assert.NotEqual('\0', window.FindControl<TextBox>("RegisterTerminalKey")!.PasswordChar);
                 Assert.False(window.FindControl<Grid>("Desk")!.IsVisible);
                 window.FindControl<TextBox>("Server")!.Text = "http://example.test";
                 var password = window.FindControl<TextBox>("Password")!;

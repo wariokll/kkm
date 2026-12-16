@@ -44,6 +44,7 @@ internal sealed partial class AccountStore(NpgsqlDataSource dataSource, IPasswor
         await InitializeManagerRoleAsync(connection, transaction);
         await InitializeRegisterOfflineAccessAsync(connection, transaction);
         await InitializeRegisterReceiptKeysAsync(connection, transaction);
+        await InitializeRegisterPinAsync(connection, transaction, configuration);
 
         await using var admin = Command(connection, transaction,
             "SELECT EXISTS(SELECT 1 FROM access_user_role WHERE role = 'admin');");
@@ -121,17 +122,27 @@ internal sealed partial class AccountStore(NpgsqlDataSource dataSource, IPasswor
         return session;
     }
 
-    public async Task<(User User, Guid? Register)?> FindSessionAsync(string bearer, CancellationToken token)
+    public async Task<(User User, Guid? Register, bool IsPin)?> FindSessionAsync(string bearer, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var query = Command(connection, null, """
-            SELECT u.id, u.login, ARRAY(SELECT role FROM access_user_role WHERE user_id = u.id ORDER BY role),
-                u.source_system, u.source_id, s.register_id
+            SELECT u.id, COALESCE(p.display_name, u.login),
+                ARRAY(SELECT role FROM access_user_role WHERE user_id = u.id
+                    AND (s.pin_role IS NULL OR role = s.pin_role) ORDER BY role),
+                u.source_system, u.source_id, s.register_id, s.pin_role IS NOT NULL
             FROM access_session AS s JOIN access_user AS u ON u.id = s.user_id
-            WHERE s.token_hash = $1 AND s.expires_at > now();
-            """, TokenHash(bearer));
+            LEFT JOIN access_register_pin AS p ON p.user_id = u.id AND s.pin_role IS NOT NULL
+            WHERE s.token_hash = $1 AND s.expires_at > now()
+                AND (s.pin_role IS NULL OR ($2 AND p.user_id IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM access_user_role WHERE user_id = u.id AND role = s.pin_role
+                )));
+            """, TokenHash(bearer), _registerPinPepper is not null);
         await using var row = await query.ExecuteReaderAsync(token);
-        return await row.ReadAsync(token) ? (ReadUser(row), row.IsDBNull(5) ? null : row.GetGuid(5)) : null;
+        if (!await row.ReadAsync(token)) return null;
+        var isPin = row.GetBoolean(6);
+        var user = ReadUser(row);
+        if (isPin) { user.SourceSystem = ""; user.SourceId = ""; }
+        return (user, row.IsDBNull(5) ? null : row.GetGuid(5), isPin);
     }
 
     public async Task<User?> FindBySourceAsync(UserSource source, CancellationToken token)
@@ -205,6 +216,15 @@ internal sealed partial class AccountStore(NpgsqlDataSource dataSource, IPasswor
                 await using var revoke = Command(connection, transaction, "DELETE FROM access_register_ticket WHERE user_id = $1;", id);
                 await revoke.ExecuteNonQueryAsync(token);
             }
+
+            if (!roles.Contains("cashier") && !roles.Contains("manager"))
+            {
+                await using var retirePin = Command(connection, transaction, "DELETE FROM access_register_pin WHERE user_id = $1;", id);
+                await retirePin.ExecuteNonQueryAsync(token);
+            }
+            await using var revokePinSessions = Command(connection, transaction,
+                "DELETE FROM access_session WHERE user_id = $1 AND pin_role IS NOT NULL;", id);
+            await revokePinSessions.ExecuteNonQueryAsync(token);
 
             await audit.AppendAsync(transaction, actor, "access.user_roles_changed", id, token);
             user.Roles.Clear();
@@ -319,15 +339,16 @@ internal sealed partial class AccountStore(NpgsqlDataSource dataSource, IPasswor
     private static byte[] TokenHash(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));
 
     private async Task<Session> IssueSessionAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, User user,
-        string action, Guid? register, CancellationToken token)
+        string action, Guid? register, CancellationToken token, string? pinRole = null)
     {
         var bearer = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         var userId = Guid.Parse(user.Id);
         await using var issue = Command(connection, transaction, """
             WITH expired AS (DELETE FROM access_session WHERE expires_at <= now())
-            INSERT INTO access_session (token_hash, user_id, expires_at, register_id)
-            VALUES ($1, $2, now() + interval '8 hours', NULLIF($3, '')::uuid);
-            """, TokenHash(bearer), userId, register?.ToString() ?? "");
+            INSERT INTO access_session (token_hash, user_id, expires_at, register_id, pin_role)
+            VALUES ($1, $2, clock_timestamp() + CASE WHEN $4 = 'manager' THEN interval '2 minutes' ELSE interval '8 hours' END,
+                NULLIF($3, '')::uuid, NULLIF($4, ''));
+            """, TokenHash(bearer), userId, register?.ToString() ?? "", pinRole ?? "");
         await issue.ExecuteNonQueryAsync(token);
         await audit.AppendAsync(transaction, userId, action, userId, token);
         return new Session { User = user, Token = bearer, SyncChecksumVersion = 1 };

@@ -88,6 +88,7 @@ jobs:
       - name: Run journal and inventory checks
         shell: bash
         run: |
+          export RetailRegisterPin__Pepper="$(openssl rand -hex 32)"
           dotnet src/Retail.Server/bin/Release/net10.0/Retail.Server.dll > journal.log 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
@@ -110,6 +111,10 @@ jobs:
             exit 1
           fi
           if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- access http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- register-pin http://127.0.0.1:5080; then
             cat journal.log
             exit 1
           fi

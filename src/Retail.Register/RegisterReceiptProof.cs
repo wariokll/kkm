@@ -8,11 +8,12 @@ internal sealed record RegisterReceiptProof(string KeyId, byte[] Signature);
 public sealed partial class RegisterSession
 {
     private readonly byte[]? _receiptKey;
-    private bool CanRelayReceipts => _receiptKey is not null && _offlineTicket is { ReceiptKeyId.Length: > 0 };
+    private readonly string? _receiptKeyId;
+    private bool CanRelayReceipts => _receiptKey is not null && _receiptKeyId is { Length: > 0 };
 
     internal RegisterReceiptProof? SignReceipt(CashReceipt receipt, byte[] payload)
     {
-        if (_receiptKey is null || _offlineTicket is not { ReceiptKeyId.Length: > 0 } ticket)
+        if (_receiptKey is null || _receiptKeyId is not { Length: > 0 } keyId)
         {
             return null;
         }
@@ -24,8 +25,8 @@ public sealed partial class RegisterSession
 
         using var key = ECDsa.Create();
         key.ImportPkcs8PrivateKey(_receiptKey, out _);
-        var digest = RegisterReceiptSignature.Digest(Guid.Parse(ticket.ReceiptKeyId), receipt.OriginalReceiptId.HasValue, payload);
-        return new RegisterReceiptProof(ticket.ReceiptKeyId, key.SignHash(digest, DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
+        var digest = RegisterReceiptSignature.Digest(Guid.Parse(keyId), receipt.OriginalReceiptId.HasValue, payload);
+        return new RegisterReceiptProof(keyId, key.SignHash(digest, DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
     }
 
     public Task<CashReceipt> SaveCashSaleAsync(StockCache cache, SaleBasket basket, string warehouse,

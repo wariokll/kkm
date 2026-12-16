@@ -144,7 +144,7 @@ internal sealed partial class StockService(PostgresInventory inventory, IRegiste
     public override async Task<SubmitRegisterSaleReply> SubmitRegisterSale(SubmitRegisterSaleRequest request, ServerCallContext context)
     {
         var id = RequiredId(request.ReceiptId, "receipt_id");
-        var register = RequiredId(request.RegisterId, "register_id");
+        var register = RequirePinRegister(RequiredId(request.RegisterId, "register_id"), context);
         var warehouse = RequiredId(request.WarehouseId, "warehouse_id");
         var customer = OptionalId(request.CustomerId, "customer_id");
         var lines = RegisterSaleLines(request);
@@ -263,7 +263,7 @@ internal sealed partial class StockService(PostgresInventory inventory, IRegiste
     {
         var id = RequiredId(request.ReceiptId, "receipt_id");
         var original = RequiredId(request.OriginalReceiptId, "original_receipt_id");
-        var register = request.EgaisConfirmation is null && request.MarkingCodes.Count == 0 ? RequiredId(request.RegisterId, "register_id")
+        var register = request.EgaisConfirmation is null && request.MarkingCodes.Count == 0 ? RequirePinRegister(RequiredId(request.RegisterId, "register_id"), context)
             : CheckSessionRegisterId(context, request.RegisterId, requireBound: true);
         ValidateEgaisReturnConfirmation(request.EgaisConfirmation);
         ValidateMarkedReturn(request, approval: false);
@@ -343,7 +343,7 @@ internal sealed partial class StockService(PostgresInventory inventory, IRegiste
 
         var id = RequiredId(receipt.ReceiptId, "receipt_id");
         var original = RequiredId(receipt.OriginalReceiptId, "original_receipt_id");
-        var register = RequiredId(receipt.RegisterId, "register_id");
+        var register = RequirePinRegister(RequiredId(receipt.RegisterId, "register_id"), context);
         var epoch = RegisterEpoch(receipt.CacheEpoch) ?? throw Invalid("The register database epoch is required.");
         ValidateEgaisReturnConfirmation(receipt.EgaisConfirmation);
         ValidateMarkedReturn(receipt, approval: true);

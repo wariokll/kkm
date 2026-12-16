@@ -43,6 +43,13 @@ public partial class OfficeWindow : Window
         InvoiceLines.SelectionChanged += (_, _) => ClearMap();
         Barcode.TextChanged += (_, _) => ClearMap();
         Scans.TextChanged += (_, _) => ClearScan();
+        RegisterEmployeeLogin.TextChanged += (_, _) => ClearRegisterEmployee();
+        RegisterTerminalId.TextChanged += (_, _) => ResetTerminalActions();
+        Pages.SelectionChanged += (_, _) =>
+        {
+            if (Pages.SelectedItem != RegisterAccessPage)
+                ClearRegisterSecretFields();
+        };
         Closing += async (_, e) =>
         {
             if (readyToClose) return;
@@ -126,6 +133,7 @@ public partial class OfficeWindow : Window
             if (prices.PriceTypes.Count == 1) LabelPrice.SelectedIndex = PriceType.SelectedIndex = 0;
             var roles = Api.Rights;
             Operations.IsVisible = roles.Clerk;
+            RegisterAccessPage.IsVisible = Api.CanManageRegisterAccess;
             Identity.Text = $"{Api.User.Login}  ·  " + (roles.Clerk && roles.Accountant ? "Товаровед и бухгалтер"
                 : roles.Clerk ? "Товаровед" : "Бухгалтер");
             LoginPanel.IsVisible = false;
@@ -154,6 +162,10 @@ public partial class OfficeWindow : Window
         session = null;
         LoginPanel.IsVisible = true;
         Desk.IsVisible = false;
+        RegisterAccessPage.IsVisible = false;
+        RegisterEmployeeLogin.Text = NewRegisterEmployeeLogin.Text = RegisterTerminalId.Text = "";
+        ClearRegisterEmployee();
+        ClearRegisterSecretFields();
         Warehouse.ItemsSource = Supplier.ItemsSource = PriceType.ItemsSource = LabelPrice.ItemsSource = null;
         Login.Text = Password.Text = Identity.Text = DocumentId.Text = DocumentInfo.Text = "";
         AuditRows.ItemsSource = null;

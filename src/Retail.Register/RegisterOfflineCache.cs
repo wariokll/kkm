@@ -14,7 +14,7 @@ public sealed partial class StockCache
     private const int HeaderSize = SaltSize + NonceSize + TagSize;
     private const int PasswordIterations = 600_000;
 
-    internal Guid GetRegisterId()
+    public Guid GetRegisterId()
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);

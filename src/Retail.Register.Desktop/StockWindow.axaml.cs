@@ -1,11 +1,9 @@
 using System.Globalization;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Grpc.Core;
 using Microsoft.Data.Sqlite;
-using Retail.Access.V1;
 using Retail.Inventory.V1;
 
 namespace Retail.Register.Desktop;
@@ -15,10 +13,9 @@ public partial class StockWindow : Window
     private static readonly CultureInfo Russian = CultureInfo.GetCultureInfo("ru-RU");
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DispatcherTimer _stockTimer = new() { Interval = TimeSpan.FromSeconds(30) };
-    private readonly CheckBox[] _roleOptions;
     private RegisterSession? _session;
     private StockCache? _cache;
-    private User? _editedUser;
+    private string? _pinDisplayName;
     private CancellationTokenSource? _refreshOperation;
     private bool _refreshAgain;
     private bool _busy;
@@ -39,106 +36,19 @@ public partial class StockWindow : Window
         }
         _cardTerminal = new CardTerminalEmulator(Path.Combine(RegisterDataPath(), "card-terminal-emulator.db"),
             declinePayments: Environment.GetEnvironmentVariable("RETAIL_TERMINAL_DECLINE") == "1");
-        _roleOptions = [CashierRole, ClerkRole, AccountantRole, ManagerRole, AdminRole];
         _stockTimer.Tick += OnStockTimer;
-        if (Environment.GetEnvironmentVariable("RETAIL_SERVER_ADDRESS") is { Length: > 0 } address)
-        {
-            ServerAddress.Text = address;
-        }
+        SignInPanel.ReloadRequested += OnReloadPinEmployees;
+        Opened += async (_, _) => await LoadPinEmployeesAsync();
 
         Closed += (_, _) =>
         {
             _stockTimer.Stop();
             _lifetime.Cancel();
+            SignInPanel.ResetPin();
             _session?.Dispose();
             _session = null;
             _lifetime.Dispose();
         };
-    }
-
-    private async void OnSignIn(object? sender, RoutedEventArgs args) => await SignInAsync();
-
-    private async void OnPasswordKeyDown(object? sender, KeyEventArgs args)
-    {
-        if (args.Key == Key.Enter)
-        {
-            args.Handled = true;
-            await SignInAsync();
-        }
-    }
-
-    private async Task SignInAsync()
-    {
-        if (_busy)
-        {
-            return;
-        }
-
-        using var operation = TimedOperation();
-        RegisterSession? candidate = null;
-        SetBusy(true);
-        Message.Text = "Вход…";
-        try
-        {
-            var address = ServerAddress.Text?.Trim() ?? "";
-            var login = UserLogin.Text?.Trim() ?? "";
-            var password = UserPassword.Text ?? "";
-            var cache = _cache ??= await Task.Run(OpenCache, operation.Token);
-            candidate = await Task.Run(() => RegisterSession.SignInRegisterAsync(address, login, password, cache, operation.Token),
-                operation.Token);
-            if (!RegisterSession.CanUseRegister(candidate.User))
-            {
-                await candidate.SignOutAsync(operation.Token);
-                Message.Text = "Для входа в кассу нужна роль кассира или администратора.";
-                return;
-            }
-
-            var warehouses = cache.ReadRegisterWarehouses(candidate.Origin);
-            if (!candidate.IsOffline)
-            {
-                try
-                {
-                    warehouses = await candidate.ListWarehousesAsync(operation.Token);
-                    cache.RememberRegisterWarehouses(candidate.Origin, warehouses);
-                }
-                catch (RpcException problem) when (RegisterSession.IsConnectionFailure(problem) && candidate.CanWorkOffline)
-                {
-                    candidate.MarkOffline();
-                }
-            }
-
-            operation.Token.ThrowIfCancellationRequested();
-            _session = candidate;
-            candidate = null;
-            ShowSignedInUser(_session);
-            ShowWarehouses(_session, cache, warehouses);
-            SignInPanel.IsVisible = false;
-            StockPanel.IsVisible = true;
-            RegisterTabs.SelectedItem = RegisterCheckoutTab;
-            _stockTimer.Start();
-            Message.Text = _session.IsOffline ? OfflineStatus(cache, _session, WarehousePicker.SelectedItem as Warehouse)
-                : warehouses.Count == 0 ? "На сервере пока нет складов." : "";
-            ShowCashQueue();
-            LoadPriceTypes();
-            ShowStock();
-        }
-        catch (OfflineRegisterAccessException)
-        {
-            Message.Text = "Автономный вход недоступен. Проверьте пароль или войдите при подключении к серверу.";
-        }
-        catch (Exception problem) when (IsOperationError(problem))
-        {
-            Message.Text = Describe(problem);
-        }
-        finally
-        {
-            candidate?.Dispose();
-            UserPassword.Clear();
-            SetBusy(false);
-            if (_session is not null) Search.Focus();
-        }
-
-        await RefreshAsync();
     }
 
     private async void OnWarehouseChanged(object? sender, SelectionChangedEventArgs args)
@@ -216,9 +126,9 @@ public partial class StockWindow : Window
                 return;
             }
 
-            if (!RegisterSession.CanUseRegister(session.User))
+            if (!session.User.Roles.Contains("cashier"))
             {
-                await RejectRegisterAccessAsync(session, cache, "Для входа в кассу нужна роль кассира или администратора.");
+                await RejectRegisterAccessAsync(session, cache, "Для входа в кассу нужна роль кассира.");
                 return;
             }
 
@@ -327,7 +237,7 @@ public partial class StockWindow : Window
         }
 
         await SignOutAsync();
-        Message.Text = "Срок автономного доступа истёк. Войдите при подключении к серверу.";
+        Message.Text = "Срок автономного доступа истёк. Подключите кассу к серверу и войдите по PIN.";
         return false;
     }
 
@@ -360,18 +270,13 @@ public partial class StockWindow : Window
             var warehouse = WarehousePicker.SelectedItem as Warehouse;
             var term = Search.Text?.Trim() ?? "";
             var hasCatalog = cache.HasCatalog(session.Origin);
-            var items = hasCatalog
-                ? cache.FindCatalogStock(session.Origin, warehouse?.Id ?? "", term)
+            PrepareRecents(session);
+            var items = hasCatalog ? cache.FindCatalogStock(session.Origin, warehouse?.Id ?? "", term)
                 : warehouse is null ? [] : cache.Find(session.Origin, warehouse.Id, term);
+            CatalogEmpty.IsVisible = items.Count == 0;
+            CatalogEmpty.Text = term.Length == 0 ? "Каталог пока пуст. Обновите товары." : "Ничего не найдено. Проверьте код.";
             var hasBalances = warehouse is not null && (!hasCatalog || cache.HasCatalogStockSnapshot(session.Origin, warehouse.Id));
-            StockResults.ItemsSource = items.Select(item =>
-            {
-                var nameAndCode = $"{item.Name}   {item.Barcode}".TrimEnd();
-                var quantity = (item.QuantityMilli / 1000m).ToString("0.###", Russian);
-                var text = hasBalances ? $"{nameAndCode}   Остаток: {quantity} {item.UnitSymbol}".TrimEnd() : nameAndCode;
-                return new CatalogRow(item, text);
-            })
-                .ToArray();
+            StockResults.ItemsSource = items.Select(item => MakeCatalogRow(item, hasBalances)).ToArray();
         }
         catch (SqliteException problem)
         {
@@ -379,149 +284,8 @@ public partial class StockWindow : Window
         }
     }
 
-    private async void OnCreateUser(object? sender, RoutedEventArgs args)
-    {
-        if (_session is not { IsOffline: false } session || _busy)
-        {
-            return;
-        }
-
-        var roles = SelectedRoles();
-        if (roles.Length == 0)
-        {
-            Message.Text = "Выберите хотя бы одну роль.";
-            return;
-        }
-
-        using var operation = TimedOperation();
-        SetBusy(true);
-        try
-        {
-            var newUser = await session.CreateUserAsync(new CreateUserRequest
-            {
-                Login = NewLogin.Text?.Trim() ?? "", Password = NewPassword.Text ?? "", Roles = { roles }
-            }, operation.Token);
-            ShowAccount(newUser);
-            Message.Text = $"Создана учётная запись {newUser.Login}. Роли — {RoleNames(newUser)}.";
-        }
-        catch (Exception problem) when (IsOperationError(problem))
-        {
-            Message.Text = Describe(problem);
-        }
-        finally
-        {
-            NewPassword.Clear();
-            SetBusy(false);
-        }
-    }
-
-    private async void OnFindUser(object? sender, RoutedEventArgs args)
-    {
-        if (_session is not { IsOffline: false } session || _busy)
-        {
-            return;
-        }
-
-        using var operation = TimedOperation();
-        SetBusy(true);
-        try
-        {
-            var user = await session.FindUserByLoginAsync(NewLogin.Text?.Trim() ?? "", operation.Token);
-            ShowAccount(user);
-            Message.Text = $"Открыта учётная запись {user.Login}.";
-        }
-        catch (Exception problem) when (IsOperationError(problem))
-        {
-            Message.Text = problem is RpcException { StatusCode: StatusCode.InvalidArgument }
-                ? "Проверьте логин сотрудника." : Describe(problem);
-        }
-        finally
-        {
-            SetBusy(false);
-        }
-    }
-
-    private async void OnSaveRoles(object? sender, RoutedEventArgs args)
-    {
-        if (_session is not { IsOffline: false } session || _editedUser is not { } user || _busy)
-        {
-            return;
-        }
-
-        var roles = SelectedRoles();
-        if (roles.Length == 0)
-        {
-            Message.Text = "Выберите хотя бы одну роль.";
-            return;
-        }
-
-        using var operation = TimedOperation();
-        SetBusy(true);
-        try
-        {
-            var saved = await session.SetUserRolesAsync(new SetUserRolesRequest
-            {
-                UserId = user.Id, Roles = { roles }, ExpectedRoles = { user.Roles }
-            }, operation.Token);
-            ShowAccount(saved);
-            ShowSignedInUser(session);
-            if (!RegisterSession.CanUseRegister(session.User) && _cache is { } cache)
-            {
-                await RejectRegisterAccessAsync(session, cache, "Роли сохранены. Для входа в кассу нужна роль кассира или администратора.");
-            }
-            else
-            {
-                Message.Text = $"Роли {saved.Login} сохранены — {RoleNames(saved)}.";
-            }
-        }
-        catch (Exception problem) when (IsOperationError(problem))
-        {
-            Message.Text = Describe(problem);
-        }
-        finally
-        {
-            SetBusy(false);
-        }
-    }
-
-    private void OnNewAccount(object? sender, RoutedEventArgs args)
-    {
-        ShowAccount(null);
-        Message.Text = "";
-        NewLogin.Focus();
-    }
-
-    private void ShowAccount(User? user)
-    {
-        _editedUser = user;
-        NewLogin.Text = user?.Login ?? "";
-        NewLogin.IsReadOnly = user is not null;
-        NewPassword.Clear();
-        NewPassword.IsVisible = CreateUserButton.IsVisible = user is null;
-        SaveRolesButton.IsVisible = user is not null;
-        foreach (var checkBox in _roleOptions)
-        {
-            var role = (string)checkBox.Tag!;
-            checkBox.IsChecked = user?.Roles.Contains(role) ?? role == "cashier";
-        }
-    }
-
-    private string[] SelectedRoles() => _roleOptions.Where(option => option.IsChecked == true)
-        .Select(option => (string)option.Tag!).ToArray();
-
-    private void ShowSignedInUser(RegisterSession session)
-    {
-        var user = session.User;
-        SignedInUser.Text = $"{user.Login} · {RoleNames(user)}";
-        UserAdministration.IsVisible = !session.IsOffline && user.Roles.Contains("admin");
-        if (!UserAdministration.IsVisible)
-        {
-            UserAdministration.IsExpanded = false;
-            ShowAccount(null);
-        }
-    }
-
-    private static string RoleNames(User user) => string.Join(", ", user.Roles.Select(RoleName));
+    private void ShowSignedInUser(RegisterSession session) =>
+        SignedInUser.Text = _pinDisplayName ?? (session.User.Roles.Contains("cashier") ? "Кассир" : "");
 
     private async void OnSignOut(object? sender, RoutedEventArgs args) => await SignOutAsync();
 
@@ -538,8 +302,8 @@ public partial class StockWindow : Window
         ResetBasket();
         WarehousePicker.ItemsSource = null;
         Search.Clear();
-        ShowAccount(null);
-        UserAdministration.IsExpanded = false;
+        _pinDisplayName = null;
+        SignInPanel.SetEmployees([]);
         StockPanel.IsVisible = false;
         SignInPanel.IsVisible = true;
         Message.Text = "";
@@ -551,7 +315,7 @@ public partial class StockWindow : Window
         using var operation = TimedOperation(seconds: 3);
         try
         {
-            await previous.SignOutAsync(operation.Token);
+            await previous.SignOutPinAsync(operation.Token);
         }
         catch (Exception problem) when (IsOperationError(problem))
         {
@@ -561,6 +325,7 @@ public partial class StockWindow : Window
         {
             previous.Dispose();
         }
+        await LoadPinEmployeesAsync();
     }
 
     private void SetBusy(bool busy)
@@ -591,24 +356,10 @@ public partial class StockWindow : Window
 
     private static string Describe(Exception problem) => problem switch
     {
-        RpcException { StatusCode: StatusCode.Unauthenticated } => "Проверьте логин и пароль.",
+        RpcException { StatusCode: StatusCode.Unauthenticated } => "Сеанс кассира завершён. Войдите по PIN.",
         RpcException { StatusCode: StatusCode.PermissionDenied } => "У этой учётной записи нет доступа к операции.",
-        RpcException { StatusCode: StatusCode.AlreadyExists } => "Такой логин уже есть.",
-        RpcException { StatusCode: StatusCode.NotFound } => "Учётная запись не найдена.",
-        RpcException { StatusCode: StatusCode.Aborted } => "Роли уже изменены. Найдите сотрудника снова, чтобы загрузить текущие роли.",
-        RpcException { StatusCode: StatusCode.FailedPrecondition } => "Сохраните роль хотя бы у одного администратора.",
-        RpcException { StatusCode: StatusCode.InvalidArgument } => "Проверьте логин, пароль и роль. Пароль — от 12 до 128 символов.",
         RpcException or OperationCanceledException => "Не удалось выполнить операцию на сервере.",
         _ => problem.Message
     };
 
-    private static string RoleName(string role) => role switch
-    {
-        "admin" => "администратор",
-        "cashier" => "кассир",
-        "stock_clerk" => "товаровед",
-        "accountant" => "бухгалтер",
-        "manager" => "менеджер",
-        _ => role
-    };
 }

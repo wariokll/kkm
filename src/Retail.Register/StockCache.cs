@@ -193,8 +193,13 @@ public sealed partial class StockCache
         transaction.Commit();
     }
 
-    public IReadOnlyList<StockItem> Find(string server, string warehouse, string term)
+    public IReadOnlyList<StockItem> Find(string server, string warehouse, string term) =>
+        Find(server, warehouse, term, 0, 40);
+
+    public IReadOnlyList<StockItem> Find(string server, string warehouse, string term, int offset, int limit)
     {
+        if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
+        if (limit is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(limit));
         using var connection = Open();
         using var query = ScopedCommand(connection, null, server, warehouse);
         var barcode = term.Length != 0 && term.All(char.IsAsciiDigit);
@@ -215,14 +220,16 @@ public sealed partial class StockCache
                     SELECT product FROM cached_stock_alias
                     WHERE server = $server AND warehouse = $warehouse AND barcode = $term
                 ) AS matched ON matched.product = s.product
-                WHERE s.server = $server AND s.warehouse = $warehouse ORDER BY s.product LIMIT 40;
+                WHERE s.server = $server AND s.warehouse = $warehouse ORDER BY s.product LIMIT $limit OFFSET $offset;
                 """
             : """
                 SELECT product, name, barcode, quantity_milli, unit_symbol FROM cached_stock
                 WHERE server = $server AND warehouse = $warehouse AND contains_term(name, $term)
-                ORDER BY name, product LIMIT 40;
+                ORDER BY name, product LIMIT $limit OFFSET $offset;
                 """;
         query.Parameters.AddWithValue("$term", term);
+        query.Parameters.AddWithValue("$limit", limit);
+        query.Parameters.AddWithValue("$offset", offset);
         var result = new List<StockItem>();
         using var rows = query.ExecuteReader();
         while (rows.Read())

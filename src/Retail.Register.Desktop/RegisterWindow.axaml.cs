@@ -31,7 +31,7 @@ public partial class RegisterWindow : Window
                 return new Checkout(catalog, new FileReceiptPrinter(Path.Combine(dataDirectory, "receipts")));
             });
 
-            Status.Text = "Отсканируйте товар или введите штрихкод и нажмите Enter.";
+            Status.Text = "Отсканируйте товар или нажмите «Ввести», затем «Оформить чек».";
             Barcode.IsEnabled = Sell.IsEnabled = true;
             Barcode.Focus();
         }

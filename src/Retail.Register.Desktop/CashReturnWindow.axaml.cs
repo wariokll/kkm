@@ -45,6 +45,23 @@ public partial class CashReturnWindow : Window
         }
     }
 
+    private async void OnOpenReceiptPad(object? sender, RoutedEventArgs args)
+    {
+        if (!_saving && await RegisterReceiptPadWindow.ShowAsync(this, OriginalReceipt.Text ?? "") is { } number)
+        {
+            OriginalReceipt.Text = number;
+        }
+    }
+
+    private void OnOriginalReceiptKeyDown(object? sender, KeyEventArgs args)
+    {
+        if (args.Key == Key.Enter && !_saving)
+        {
+            args.Handled = true;
+            OnFindReceipt(sender, args);
+        }
+    }
+
     private void OnFindReceipt(object? sender, RoutedEventArgs args)
     {
         if (_context is not { } context)
@@ -253,31 +270,40 @@ public partial class CashReturnWindow : Window
                         return;
                     }
                 }
-                var login = ManagerLogin.Text?.Trim() ?? "";
-                var password = ManagerPassword.Text ?? "";
-                if (login.Length == 0 || password.Length == 0)
+                if (context.Session.IsOffline)
                 {
-                    ReturnMessage.Text = "Введите логин и пароль менеджера.";
+                    ReturnMessage.Text = "Для подтверждения менеджером подключите кассу к серверу.";
                     return;
                 }
 
-                if (lines.Any(line => line.EgaisMarks is { Count: > 0 }))
+                limit.CancelAfter(Timeout.InfiniteTimeSpan);
+                var registerId = await Task.Run(context.Cache.GetRegisterId);
+                var connection = RegisterPinConnection.FromSettings(registerId, context.Session.Origin);
+                using var manager = await new ManagerPinWindow(connection, context.Session.User.Id).ShowDialog<RegisterSession?>(this);
+                if (manager is null)
                 {
-                    if (context.Device is not IEgaisFiscalDevice device)
-                    {
-                        ReturnMessage.Text = "Для возврата ЕГАИС нужна совместимая ККТ.";
-                        return;
-                    }
-                    _egaisDraft ??= await Task.Run(() => context.Session.PrepareEgaisReturnAsync(context.Cache, _operation, _source!.Receipt.Id,
-                        lines, device, limit.Token));
+                    ReturnMessage.Text = "Возврат не подтверждён менеджером.";
+                    return;
                 }
-                var approvedReceipt = _egaisDraft ?? _savedReturn;
-                var request = approvedReceipt is { } saved ? StockCache.ReturnApprovalRequest(saved)
-                    : StockCache.ReturnApprovalRequest(_operation, _source!, context.Session.User.Id, lines);
-                _requestedApproval = true;
-                using var manager = await RegisterSession.SignInAsync(context.Session.Origin, login, password, limit.Token);
+
+                limit.CancelAfter(TimeSpan.FromSeconds(30));
                 try
                 {
+                    if (lines.Any(line => line.EgaisMarks is { Count: > 0 }))
+                    {
+                        if (context.Device is not IEgaisFiscalDevice device)
+                        {
+                            ReturnMessage.Text = "Для возврата ЕГАИС нужна совместимая ККТ.";
+                            return;
+                        }
+                        _egaisDraft ??= await Task.Run(() => context.Session.PrepareEgaisReturnAsync(context.Cache, _operation, _source!.Receipt.Id,
+                            lines, device, limit.Token));
+                    }
+
+                    var approvedReceipt = _egaisDraft ?? _savedReturn;
+                    var request = approvedReceipt is { } saved ? StockCache.ReturnApprovalRequest(saved)
+                        : StockCache.ReturnApprovalRequest(_operation, _source!, context.Session.User.Id, lines);
+                    _requestedApproval = true;
                     _approval = await manager.ApproveReturnAsync(request, limit.Token);
                     if (request.Receipt.MarkingCodes.Count > 0)
                     {
@@ -289,7 +315,7 @@ public partial class CashReturnWindow : Window
                     using var logout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
                     try
                     {
-                        await manager.SignOutAsync(logout.Token);
+                        await manager.SignOutPinAsync(logout.Token);
                     }
                     catch (Exception problem) when (problem is RpcException or OperationCanceledException)
                     {
@@ -339,12 +365,16 @@ public partial class CashReturnWindow : Window
         {
             ReturnMessage.Text = problem.StatusCode switch
             {
-                StatusCode.Unauthenticated => "Проверьте логин и пароль менеджера.",
-                StatusCode.PermissionDenied => "Введите данные другого сотрудника с ролью менеджера.",
+                StatusCode.Unauthenticated => "Сеанс менеджера завершён. Подтвердите возврат заново по PIN.",
+                StatusCode.PermissionDenied => "Возврат подтверждает другой сотрудник с ролью менеджера.",
                 StatusCode.FailedPrecondition or StatusCode.NotFound => "Сервер не подтвердил доступность возврата. Проверьте исходный чек и количество.",
                 StatusCode.AlreadyExists => "Сервер уже обработал этот номер возврата. Обновите журнал.",
                 _ => "Для подтверждения менеджером требуется связь с сервером."
             };
+        }
+        catch (InvalidDataException problem)
+        {
+            ReturnMessage.Text = problem.Message;
         }
         catch (CashReturnException problem)
         {
@@ -383,7 +413,6 @@ public partial class CashReturnWindow : Window
             {
                 ReturnMessage.Text = "Не удалось проверить сохранённый возврат. Повторите проверку.";
             }
-            ManagerPassword.Clear();
             IsEnabled = true;
             _saving = false;
         }

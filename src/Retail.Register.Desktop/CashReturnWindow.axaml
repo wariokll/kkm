@@ -6,10 +6,11 @@
     <TextBlock Text="Возврат по чеку" FontSize="23" FontWeight="SemiBold" />
     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <StackPanel Spacing="8" Margin="0,0,6,0">
-        <Grid x:Name="FindReceiptPanel" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <Grid x:Name="FindReceiptPanel" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
           <TextBox x:Name="OriginalReceipt" PlaceholderText="UUID чека или последние 12 знаков"
-                   AutomationProperties.Name="Номер исходного чека" AutomationProperties.AutomationId="OriginalReturnReceipt" />
-          <Button Grid.Column="1" Content="Найти чек" Click="OnFindReceipt" AutomationProperties.AutomationId="FindReturnReceipt" />
+                   KeyDown="OnOriginalReceiptKeyDown" AutomationProperties.Name="Номер исходного чека" AutomationProperties.AutomationId="OriginalReturnReceipt" />
+          <Button Grid.Column="1" Content="Ввести номер" Click="OnOpenReceiptPad" AutomationProperties.AutomationId="OpenReturnReceiptPad"/>
+          <Button Grid.Column="2" Content="Найти чек" Click="OnFindReceipt" AutomationProperties.AutomationId="FindReturnReceipt" />
         </Grid>
         <ListBox x:Name="ReturnLines" Height="176" SelectionChanged="OnReturnLineChanged"
                  AutomationProperties.Name="Товары исходного чека" AutomationProperties.AutomationId="ReturnLines">
@@ -34,12 +35,8 @@
         </Grid>
         <Button x:Name="RemoveReturnSelection" Content="Убрать позицию" Click="OnRemoveReturnSelection"
                 IsEnabled="False" AutomationProperties.AutomationId="RemoveReturnSelection"/>
-        <Grid x:Name="ManagerPanel" ColumnDefinitions="*,*" ColumnSpacing="8">
-          <TextBox x:Name="ManagerLogin" PlaceholderText="Логин менеджера"
-                   AutomationProperties.Name="Логин менеджера" AutomationProperties.AutomationId="ReturnManagerLogin" />
-          <TextBox x:Name="ManagerPassword" Grid.Column="1" PlaceholderText="Пароль менеджера" PasswordChar="●"
-                   AutomationProperties.Name="Пароль менеджера" AutomationProperties.AutomationId="ReturnManagerPassword" />
-        </Grid>
+        <TextBlock x:Name="ManagerPanel" Text="Для оформления возврата понадобится PIN другого сотрудника с ролью менеджера."
+                   TextWrapping="Wrap" AutomationProperties.AutomationId="ReturnManagerHint"/>
         <ScrollViewer MaxHeight="110" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <TextBlock x:Name="ReturnMessage" TextWrapping="Wrap" AutomationProperties.AutomationId="ReturnMessage"/>
         </ScrollViewer>

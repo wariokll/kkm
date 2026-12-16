@@ -1,0 +1,14 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:Retail.Register.Desktop"
+        x:Class="Retail.Register.Desktop.ManagerPinWindow" Title="Подтверждение менеджера"
+        Width="520" Height="525" MinWidth="420" MinHeight="385" WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="*,Auto" Margin="12" RowSpacing="6">
+    <local:RegisterLoginPane x:Name="ManagerLoginPane" SignInRequested="OnSignInRequested" ReloadRequested="OnReload"/>
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.AutomationId="ManagerPinStatus"/>
+      <Button Grid.Column="1" Content="Закрыть" Click="OnCancel" IsCancel="True" MinHeight="48"
+              AutomationProperties.AutomationId="CloseManagerPin"/>
+    </Grid>
+  </Grid>
+</Window>

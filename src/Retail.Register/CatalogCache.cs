@@ -143,8 +143,13 @@ public sealed partial class StockCache
         return result.OrderBy(type => type.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
 
-    public IReadOnlyList<StockItem> FindCatalogStock(string server, string warehouse, string term)
+    public IReadOnlyList<StockItem> FindCatalogStock(string server, string warehouse, string term) =>
+        FindCatalogStock(server, warehouse, term, 0, 40);
+
+    public IReadOnlyList<StockItem> FindCatalogStock(string server, string warehouse, string term, int offset, int limit)
     {
+        if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
+        if (limit is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(limit));
         using var connection = Open();
         using var query = ScopedCommand(connection, null, server, warehouse);
         var barcode = term.Length != 0 && term.All(char.IsAsciiDigit);
@@ -165,7 +170,7 @@ public sealed partial class StockCache
                 SELECT p.entity_key, p.name
                 FROM cached_catalog AS p
                 WHERE p.server = $server AND p.kind = $productKind AND {filter}
-                ORDER BY p.name, p.entity_key LIMIT 40
+                ORDER BY p.name, p.entity_key LIMIT $limit OFFSET $offset
             )
             SELECT p.payload, COALESCE(s.quantity_milli, 0), u.payload
             FROM matches
@@ -190,6 +195,8 @@ public sealed partial class StockCache
         }
 
         query.Parameters.AddWithValue("$term", term);
+        query.Parameters.AddWithValue("$limit", limit);
+        query.Parameters.AddWithValue("$offset", offset);
         using var rows = query.ExecuteReader();
         var result = new List<StockItem>();
         while (rows.Read())

@@ -1,5 +1,4 @@
 using System.Globalization;
-using Avalonia.Input;
 using Avalonia.Interactivity;
 using Grpc.Core;
 using Microsoft.Data.Sqlite;
@@ -17,15 +16,6 @@ public partial class StockWindow
     private string? _fiscalProblem;
 
     private async void OnTakeCash(object? sender, RoutedEventArgs args) => await TakeCashAsync();
-
-    private async void OnCashReceivedKeyDown(object? sender, KeyEventArgs args)
-    {
-        if (args.Key == Key.Enter)
-        {
-            args.Handled = true;
-            await TakeCashAsync();
-        }
-    }
 
     private async Task TakeCashAsync()
     {

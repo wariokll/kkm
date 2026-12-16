@@ -1,10 +1,9 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
-using Avalonia.Input.Raw;
-using Avalonia.Layout;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Xunit;
@@ -16,153 +15,183 @@ public sealed class TouchTests
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<RegisterApplication>().UseHeadless(new());
 
     [Fact]
-    public void TextEditingRetainsSelectionAndGraphemeBoundaries()
+    public void NumericProfileDoesNotModifyScannerOnlyFieldsOrAuthentication()
     {
-        Assert.Equal(new TouchEdit("123", 2, 2), new TouchEdit("134", 1, 3).Insert("23", 3).Move(false));
-        Assert.Equal(new TouchEdit("A?", 1, 1), new TouchEdit("A👩‍🔬?", 6, 6).Delete());
-        Assert.Equal(new TouchEdit("ab", 1, 1), new TouchEdit("ab", 1, 1).Insert("c", 2));
-        Assert.Equal(new TouchEdit("Aе\u0301B", 3, 3), new TouchEdit("Aе\u0301B", 1, 1).Move(true));
+        Assert.Null(RegisterNumberEntry.For("EgaisMarkInput"));
+        Assert.Null(RegisterNumberEntry.For("ReturnMark"));
+        Assert.Null(RegisterNumberEntry.For("OriginalReceipt"));
+        Assert.Null(RegisterNumberEntry.For("Password"));
+        Assert.False(RegisterNumberEntry.For("Search")!.Decimal);
+        Assert.True(RegisterNumberEntry.For("CashReceived")!.Decimal);
+        Assert.True(RegisterNumberEntry.IsNumber("002000005", false));
+        Assert.False(RegisterNumberEntry.IsNumber("1,2", false));
+        Assert.True(RegisterNumberEntry.IsNumber("0,25", true));
+        Assert.False(RegisterNumberEntry.IsNumber("1,2.3", true));
+        Assert.False(RegisterNumberEntry.IsNumber("123\u001d", false));
+        Assert.False(RegisterNumberEntry.IsNumber(",", true));
     }
 
     [Fact]
-    public void ExpandedDialogFitsScaledMonitorWorkArea()
-    {
-        var monitor = new PixelRect(-800, -25, 800, 575);
-        Assert.Equal(-25, KeyboardSurface.FitY(50, monitor, 460, 28, 1.25));
-        Assert.Equal(31, KeyboardSurface.FitY(100, monitor, 390, 25, 1.25));
-        Assert.Equal(8, KeyboardSurface.FitY(8, monitor, 390, 25, 1.25));
-    }
-
-    [Fact]
-    public async Task PointerOpensKeyboardWithoutStealingScannerInputAndDoneDoesNotSubmit()
+    public async Task NumericPanelAppliesVisibleDecimalWithoutRaisingEnterAndSupportsCancel()
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(TouchTests));
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        await session.Dispatch(() =>
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        await session.Dispatch(async () =>
         {
-            var field = new TextBox { Name = "Search" };
-            int submitted = 0;
-            field.KeyDown += (_, e) => { if (e.Key == Key.Enter) submitted++; };
-            using var view = new TestView(field);
-            field.Focus();
-            // The HID scanner feeds the original field without bringing up the overlay.
-            view.Window.KeyTextInput("200");
-            Assert.Equal("200", field.Text);
-            Assert.False(view.Has("TouchKeyboard"));
-            view.Click("TouchKeyboardOpen.Search");
-            Assert.True(field.IsFocused);
-            var keyboard = view.Find<Border>("TouchKeyboard");
-            var topLeft = keyboard.TranslatePoint(new Point(0, 0), view.Window)!.Value;
-            var bottomRight = keyboard.TranslatePoint(new Point(keyboard.Bounds.Width, keyboard.Bounds.Height), view.Window)!.Value;
-            Assert.InRange(topLeft.X + bottomRight.X, view.Window.Bounds.Width - 1, view.Window.Bounds.Width + 1);
-            Assert.InRange(bottomRight.Y, view.Window.Bounds.Height - 15, view.Window.Bounds.Height);
-            Assert.True(topLeft.Y >= field.Bounds.Bottom);
-            view.Click("TouchKeyboard.Language");
-            view.Click("TouchKeyboard.Key.ё");
-            view.Click("TouchKeyboard.Shift");
-            view.Click("TouchKeyboard.Key.Ж");
-            view.Click("TouchKeyboard.Symbols");
-            view.Click("TouchKeyboard.Key./");
-            view.Click("TouchKeyboard.Backspace");
-            view.Click("TouchKeyboard.Done");
-            Assert.Equal("200ёЖ", field.Text);
-            Assert.Equal(0, submitted);
-            Assert.True(field.IsFocused);
-            Assert.False(view.Has("TouchKeyboard"));
-
-            view.Click("TouchKeyboardOpen.Search");
-            view.Window.KeyTextInput("015");
-            Assert.Equal("200ёЖ015", field.Text);
-            view.Window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
-            Assert.False(view.Has("TouchKeyboard"));
-            Assert.Equal(1, submitted);
-
-            view.Click("TouchKeyboardOpen.Search");
-            view.Click("TouchKeyboard.SelectAll");
-            view.Click("TouchKeyboard.Key.a");
-            view.Click("TouchKeyboard.Symbols");
-            view.Click("TouchKeyboard.GroupSeparator");
-            Assert.Contains("␝", view.Find<TextBlock>("TouchKeyboard.Preview").Text);
-            view.Click("TouchKeyboard.Done");
-            Assert.Equal("a\u001D", field.Text);
-            Assert.Equal(1, submitted);
-        }, timeout.Token);
-    }
-
-    [Fact]
-    public async Task DynamicPasswordInputStaysMaskedAndCancelCannotUndoScanner()
-    {
-        using var session = HeadlessUnitTestSession.StartNew(typeof(TouchTests));
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        await session.Dispatch(() =>
-        {
-            using var view = new TestView(new TextBox { Name = "Disabled", IsReadOnly = true });
-            var dynamicPassword = new TextBox { Name = "Password", PasswordChar = '●', MaxLength = 6 };
-            ((StackPanel)view.Window.Content!).Children.Add(dynamicPassword);
-            view.Click("TouchKeyboardOpen.Password");
-            view.Click("TouchKeyboard.Key.a");
-            view.Click("TouchKeyboard.Key.b");
-            view.Click("TouchKeyboard.Symbols");
-            Assert.False(view.Has("TouchKeyboard.GroupSeparator"));
-            Assert.Equal("ab", dynamicPassword.Text);
-            var preview = view.Find<TextBlock>("TouchKeyboard.Preview");
-            Assert.Contains("скрыто", preview.Text);
-            Assert.DoesNotContain("ab", preview.Text);
-            view.Click("TouchKeyboard.Cancel");
-            Assert.Equal("", dynamicPassword.Text);
-            Assert.Null(preview.Text);
-
-            view.Click("TouchKeyboardOpen.Password");
-            view.Click("TouchKeyboard.Key.a");
-            view.Window.KeyTextInput("scan");
-            view.Click("TouchKeyboard.Cancel");
-            Assert.Equal("ascan", dynamicPassword.Text);
-
-            view.Click("TouchKeyboardOpen.Disabled");
-            Assert.False(view.Has("TouchKeyboard"));
-        }, timeout.Token);
-    }
-
-    private sealed class TestView : IDisposable
-    {
-        internal readonly Window Window;
-
-        internal TestView(TextBox field)
-        {
-            Window = new Window
+            var field = new TextBox { Name = "CashReceived", Text = "10" };
+            AutomationProperties.SetAutomationId(field, "CashReceived");
+            int entered = 0;
+            field.KeyDown += (_, e) => { if (e.Key == Key.Enter) entered++; };
+            var owner = new Window { Width = 480, Height = 300, Content = field };
+            owner.Show();
+            try
             {
-                Width = 680, Height = 520, Content = new StackPanel
-                {
-                    VerticalAlignment = VerticalAlignment.Top, Children = { field }
-                }
-            };
-            Window.Show();
-            Update();
-        }
+                Update(owner);
+                Tap(owner, "RegisterNumber.CashReceived");
+                var pad = owner.OwnedWindows.Single();
+                Assert.Equal("10", Find<TextBlock>(pad, "PinReadout").Text);
+                Tap(pad, "PinClear");
+                Tap(pad, "Pin2");
+                Tap(pad, "PinSeparator");
+                Tap(pad, "Pin5");
+                Tap(pad, "RegisterNumber.Cancel");
+                await Task.Yield();
+                Update(owner);
+                Assert.Equal("10", field.Text);
 
-        internal bool Has(string id) => Window.GetVisualDescendants().Any(v => AutomationProperties.GetAutomationId(v) == id);
-        internal T Find<T>(string id) where T : Control => Window.GetVisualDescendants().OfType<T>()
-            .Single(v => AutomationProperties.GetAutomationId(v) == id);
+                Tap(owner, "RegisterNumber.CashReceived");
+                pad = owner.OwnedWindows.Single();
+                Tap(pad, "PinClear");
+                Tap(pad, "Pin2");
+                Tap(pad, "PinSeparator");
+                Tap(pad, "Pin5");
+                Tap(pad, "RegisterNumber.Apply");
+                await Task.Yield();
+                Update(owner);
+                Assert.Equal("2,5", field.Text);
+                Assert.Equal(0, entered);
+                Assert.True(field.IsFocused);
+                Assert.DoesNotContain(owner.GetVisualDescendants(),
+                    visual => AutomationProperties.GetAutomationId(visual)?.StartsWith("TouchKeyboard", StringComparison.Ordinal) == true);
+            }
+            finally { owner.Close(); }
+            return true;
+        }, timeout.Token);
+    }
 
-        internal void Click(string id)
+    [Fact]
+    public async Task CatalogUsesTouchPaginationAndOnlyReturnsAnExplicitChoice()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(TouchTests));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        await session.Dispatch(async () =>
         {
-            Update();
-            var control = Find<Button>(id);
-            Assert.True(control.Bounds.Width > 0 && control.Bounds.Height > 0, id);
-            var point = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), Window);
-            Assert.True(point.HasValue, id);
-            Window.MouseDown(point!.Value, MouseButton.Left);
-            Window.MouseUp(point.Value, MouseButton.Left);
-            Update();
-        }
+            var owner = new Window { Width = 700, Height = 520 };
+            owner.Show();
+            try
+            {
+                var catalog = new RegisterCatalogBrowse(page => Enumerable.Range(page * 20, page == 2 ? 6 : 21)
+                    .Select(index => new Retail.Inventory.V1.StockItem { ProductId = index.ToString(), Name = $"Товар {index:D2}" }).ToArray(),
+                    () => []);
+                var picked = catalog.ShowDialog<Retail.Inventory.V1.StockItem?>(owner);
+                Update(catalog);
+                Assert.False(Find<Button>(catalog, "RegisterCatalog.Previous").IsEnabled);
+                Tap(catalog, "RegisterCatalog.Next");
+                Tap(catalog, "RegisterCatalog.Next");
+                Assert.Contains("3", Find<TextBlock>(catalog, "RegisterCatalog.Status").Text);
+                Assert.False(Find<Button>(catalog, "RegisterCatalog.Next").IsEnabled);
+                Assert.False(picked.IsCompleted);
+                Assert.False(Find<Button>(catalog, "RegisterCatalog.Choose").IsEnabled);
+                Find<ListBox>(catalog, "RegisterCatalog.List").SelectedIndex = 0;
+                Tap(catalog, "RegisterCatalog.Choose");
+                Assert.Equal("40", (await picked)!.ProductId);
+            }
+            finally { owner.Close(); }
+            return true;
+        }, timeout.Token);
+    }
 
-        private void Update()
+    [Theory]
+    [InlineData(800, 480)]
+    [InlineData(640, 450)]
+    public async Task CompactCheckoutKeepsCatalogBasketAndSeparatePaymentTargetsInView(int width, int height)
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(TouchTests));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        await session.Dispatch(async () =>
         {
-            Dispatcher.UIThread.RunJobs();
-            Window.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
-        }
+            var key = Environment.GetEnvironmentVariable("RETAIL_REGISTER_TERMINAL_KEY");
+            var directory = Environment.GetEnvironmentVariable("RETAIL_REGISTER_DATA");
+            var scratch = Path.Combine(Path.GetTempPath(), "register-layout-" + Guid.NewGuid().ToString("N"));
+            Environment.SetEnvironmentVariable("RETAIL_REGISTER_TERMINAL_KEY", null);
+            Environment.SetEnvironmentVariable("RETAIL_REGISTER_DATA", scratch);
+            var window = new StockWindow { Width = width, Height = height };
+            window.FindControl<UserControl>("SignInPanel")!.IsVisible = false;
+            window.FindControl<Grid>("StockPanel")!.IsVisible = true;
+            window.Show();
+            try
+            {
+                Update(window);
+                var catalog = Find<ListBox>(window, "StockResults");
+                var basket = Find<ListBox>(window, "BasketResults");
+                Assert.InRange(catalog.Bounds.Height, 48, 480);
+                Assert.InRange(basket.Bounds.Height, 48, 480);
+                var cash = Find<Button>(window, "TakeCash");
+                var card = Find<Button>(window, "TakeCard");
+                var cashPosition = cash.TranslatePoint(default, window)!.Value;
+                var cardPosition = card.TranslatePoint(default, window)!.Value;
+                Assert.InRange(cash.Bounds.Height, 48, 480);
+                Assert.InRange(card.Bounds.Height, 48, 480);
+                Assert.True(cardPosition.X - cashPosition.X >= cash.Bounds.Width);
+                Assert.True(cardPosition.X + card.Bounds.Width <= window.Bounds.Width);
+                Assert.True(cashPosition.Y + cash.Bounds.Height <= window.Bounds.Height);
+                var mode = Find<ToggleButton>(window, "RegisterEgaisMode");
+                // Opening the window refreshes employees once. No test terminal
+                // key is set, so that task completes locally without a network call.
+                while (!mode.IsEffectivelyEnabled)
+                    await Task.Delay(20, timeout.Token);
+                Update(window);
+                Assert.True(Find<TextBox>(window, "StockSearch").IsEffectivelyVisible);
+                Tap(window, mode);
+                Assert.False(window.FindControl<TextBox>("Search")!.IsEffectivelyVisible);
+                Assert.True(Find<TextBox>(window, "EgaisMarkInput").IsEffectivelyVisible);
+                Tap(window, mode);
+                Assert.True(Find<TextBox>(window, "StockSearch").IsEffectivelyVisible);
+                Assert.False(window.FindControl<TextBox>("EgaisMarkInput")!.IsEffectivelyVisible);
+            }
+            finally
+            {
+                window.Close();
+                Environment.SetEnvironmentVariable("RETAIL_REGISTER_TERMINAL_KEY", key);
+                Environment.SetEnvironmentVariable("RETAIL_REGISTER_DATA", directory);
+                if (Directory.Exists(scratch)) Directory.Delete(scratch, true);
+            }
+            return true;
+        }, timeout.Token);
+    }
 
-        public void Dispose() => Window.Close();
+    private static T Find<T>(Window window, string name) where T : Control => window.GetVisualDescendants().OfType<T>()
+        .Single(control => AutomationProperties.GetAutomationId(control) == name);
+
+    private static void Tap(Window window, string id)
+    {
+        Update(window);
+        Tap(window, Find<Button>(window, id));
+    }
+
+    private static void Tap(Window window, Control control)
+    {
+        var location = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window);
+        Assert.NotNull(location);
+        window.MouseDown(location!.Value, MouseButton.Left);
+        window.MouseUp(location.Value, MouseButton.Left);
+        Update(window);
+    }
+
+    private static void Update(Window window)
+    {
+        Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
     }
 }

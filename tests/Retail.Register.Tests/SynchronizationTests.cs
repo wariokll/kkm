@@ -70,6 +70,24 @@ public sealed partial class SynchronizationTests : IDisposable
     }
 
     [Fact]
+    public async Task CatalogPagingCanReachProductsBeyondFirstForty()
+    {
+        using var fixture = new Fixture { ExtraProducts = 45 };
+        using var session = await fixture.OpenAsync();
+        var cache = new StockCache(_file);
+        await session.SyncCatalogAsync(cache, CancellationToken.None);
+
+        Assert.Equal(40, cache.FindCatalogStock(session.Origin, fixture.Warehouse, "").Count);
+        var later = cache.FindCatalogStock(session.Origin, fixture.Warehouse, "", 40, 21);
+        Assert.Equal(6, later.Count);
+        Assert.Equal("Extra product 40", later[0].Name);
+        Assert.Equal("Test product", later[^1].Name);
+        Assert.Empty(cache.FindCatalogStock(session.Origin, fixture.Warehouse, "", 60, 21));
+        Assert.Single(cache.FindCatalogStock(session.Origin, fixture.Warehouse, Barcode));
+        Assert.Throws<ArgumentOutOfRangeException>(() => cache.FindCatalogStock(session.Origin, fixture.Warehouse, "", 0, 101));
+    }
+
+    [Fact]
     public async Task CorruptReceiptAcknowledgementKeepsMigratedOutboxUntilTheOriginalReceiptIsConfirmed()
     {
         var fixture = new Fixture();
@@ -127,6 +145,7 @@ public sealed partial class SynchronizationTests : IDisposable
         public string Epoch = Guid.NewGuid().ToString();
         public bool Alcohol;
         public string ProductName = "Test product";
+        public int ExtraProducts;
         public long Revision = 1;
         public int BadStock;
         public int BadCatalog;
@@ -193,7 +212,7 @@ public sealed partial class SynchronizationTests : IDisposable
             }
             else if (request.AfterRevision < 5)
             {
-                reply.NextRevision = 5;
+                reply.NextRevision = 5 + ExtraProducts;
                 reply.Changes.Add(new CatalogChange { Product = new ProductDetails { Id = _product, Name = ProductName, EgaisAlcohol = Alcohol, PrimaryBarcode = Barcode } });
                 reply.Changes.Add(new CatalogChange
                 {
@@ -213,6 +232,14 @@ public sealed partial class SynchronizationTests : IDisposable
                     VatRate = new VatRate { Id = Guid.CreateVersion7().ToString(), Code = "VAT", EffectiveFrom = "2020-01-01",
                         RateBasisPoints = 1000, Treatment = VatTreatment.Rate }
                 });
+            }
+            if (request.AfterRevision < 5 && !reply.ResetRequired)
+            {
+                for (int index = 0; index < ExtraProducts; index++)
+                    reply.Changes.Add(new CatalogChange
+                    {
+                        Product = new ProductDetails { Id = Guid.CreateVersion7().ToString(), Name = $"Extra product {index:D2}" }
+                    });
             }
             reply.ChecksumSha256 = Hash("retail.sync.catalog.v1\0", payload, reply);
             if (BadCatalog-- > 0)

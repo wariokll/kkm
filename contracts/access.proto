@@ -5,6 +5,12 @@ option csharp_namespace = "Retail.Access.V1";
 
 service Accounts {
   rpc Login(LoginRequest) returns (Session);
+  rpc RegisterPinList(RegisterPinListRequest) returns (RegisterPinListReply);
+  rpc RegisterPinLogin(RegisterPinLoginRequest) returns (Session);
+  rpc SetRegisterPin(SetRegisterPinRequest) returns (RegisterPinAdminReply);
+  rpc RevokeRegisterPin(RevokeRegisterPinRequest) returns (RegisterPinAdminReply);
+  rpc ProvisionRegisterTerminal(ProvisionRegisterTerminalRequest) returns (ProvisionRegisterTerminalReply);
+  rpc RevokeRegisterTerminal(ProvisionRegisterTerminalRequest) returns (RegisterPinAdminReply);
   rpc ResumeRegisterSession(ResumeRegisterSessionRequest) returns (Session);
   rpc Logout(LogoutRequest) returns (LogoutReply);
   rpc GetCurrentUser(GetCurrentUserRequest) returns (User);
@@ -26,6 +32,7 @@ message Session {
   string token = 2;
   RegisterOfflineTicket offline_ticket = 3;
   int32 sync_checksum_version = 4;
+  string register_receipt_key_id = 5;
 }
 
 message RegisterOfflineTicket {
@@ -81,4 +88,48 @@ message SetUserRolesRequest {
   repeated string roles = 2;
   // Roles observed when opening the employee for editing.
   repeated string expected_roles = 3;
+}
+
+message RegisterPinListRequest {
+  string register_id = 1;
+  string terminal_key = 2;
+}
+
+message RegisterPinEmployee {
+  string id = 1;
+  string display_name = 2;
+  repeated string roles = 3;
+}
+
+message RegisterPinListReply {
+  repeated RegisterPinEmployee employees = 1;
+}
+
+message RegisterPinLoginRequest {
+  string register_id = 1;
+  string terminal_key = 2;
+  string user_id = 3;
+  string pin = 4;
+  bool manager = 5;
+  bytes register_receipt_public_key = 6;
+}
+
+message SetRegisterPinRequest {
+  string user_id = 1;
+  string pin = 2;
+  string display_name = 3;
+}
+
+message RevokeRegisterPinRequest {
+  string user_id = 1;
+}
+
+message RegisterPinAdminReply {}
+
+message ProvisionRegisterTerminalRequest {
+  string register_id = 1;
+}
+
+message ProvisionRegisterTerminalReply {
+  string terminal_key = 1;
 }

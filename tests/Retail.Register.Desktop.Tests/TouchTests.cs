@@ -12,9 +12,8 @@ using Xunit;
 
 namespace Retail.Register.Desktop.Tests;
 
-public sealed class TouchTests
+public sealed partial class TouchTests
 {
-    private const string Keyboard = "TouchKeyboard.";
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<RegisterApplication>().UseHeadless(new());
 
     [Fact]
@@ -43,14 +42,15 @@ public sealed class TouchTests
         try
         {
             await WaitFor(() => Find<Button>(window, "Sell").IsEffectivelyEnabled, token);
-            TapKeyboard(window, input, "Barcode");
-            Enter(window, input, "2000000000014");
-            Key(window, input, "Backspace");
-            Enter(window, input, "5");
-            Key(window, input, "Done");
-            Assert.Equal("2000000000015", Find<TextBox>(window, "Barcode").Text);
+            var pad = await OpenNumber(window, input, "Barcode", token);
+            Assert.False(Visible(pad, "PinSeparator"));
+            Digits(pad, input, "2000000000014");
+            Tap(pad, input, "PinBackspace");
+            Digits(pad, input, "5");
+            Tap(pad, input, "RegisterNumber.Apply");
+            await WaitFor(() => Find<TextBox>(window, "Barcode").Text == "2000000000015", token);
             Assert.Empty(Directory.GetFiles(Path.Combine(data, "receipts"), "*.json"));
-            input.Tap(Find<Button>(window, "Sell"));
+            Tap(window, input, "Sell");
             await WaitFor(() => Directory.EnumerateFiles(Path.Combine(data, "receipts"), "*.json").Any(), token);
             var receipt = await File.ReadAllTextAsync(Assert.Single(Directory.GetFiles(Path.Combine(data, "receipts"), "*.json")), token);
             Assert.Contains("2000000000015", receipt);
@@ -58,117 +58,208 @@ public sealed class TouchTests
         finally { window.Close(); }
     });
 
-    [Fact]
-    public Task StockLoginSupportsRussianEditingAndProtectedPassword() => Run((_, input, _) =>
+    [Theory]
+    [InlineData(800, 600)]
+    [InlineData(1024, 600)]
+    public Task LoginPaneRequiresExplicitTouchAndKeepsLeadingZero(int width, int height) => Run((_, input, _) =>
     {
-        var window = new StockWindow { Width = 800, Height = 600 };
+        var pane = new RegisterLoginPane();
+        var window = new Window { Width = width, Height = height, Content = pane };
+        var first = new PinEmployee(Guid.NewGuid().ToString(), "Анна", ["cashier"]);
+        var second = new PinEmployee(Guid.NewGuid().ToString(), "Борис", ["cashier"]);
+        SetEmployees(pane, first, second);
+        string? value = null;
+        var count = 0;
+        pane.SignInRequested += (_, _) => { count++; value = TakePin(pane); };
         window.Show();
         try
         {
-            TapKeyboard(window, input, "ServerAddress");
-            Key(window, input, "SelectAll");
-            Enter(window, input, "https");
-            Key(window, input, "Symbols");
-            Enter(window, input, "://[::1]:5080");
-            Key(window, input, "Done");
-            Assert.Equal("https://[::1]:5080", Find<TextBox>(window, "ServerAddress").Text);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBox>(), box => box.IsEffectivelyVisible);
+            var picker = Find<ComboBox>(window, "RegisterEmployeePicker");
+            Assert.Equal("Сотрудник", AutomationProperties.GetName(picker));
+            Assert.False(Find<Button>(window, "SignIn").IsEffectivelyEnabled);
+            input.Tap(picker);
+            input.Tap(ComboOption(window, first));
+            Assert.Equal(first, picker.SelectedItem);
+            Digits(window, input, "00001267"); // Filling to typical 4/6/8 lengths does not submit.
+            Assert.Equal(0, count);
+            Assert.Equal(new string('●', 8), Find<TextBlock>(window, "PinReadout").Text);
+            Assert.False(Visible(window, "PinSeparator"));
+            Assert.Contains("Удалить", AutomationProperties.GetName(Find<Button>(window, "PinBackspace")));
 
-            var login = Find<TextBox>(window, "UserLogin");
-            input.Tap(login); // The field itself opens the keyboard for actual touch (rather than mouse).
-            Key(window, input, "Language");
-            Enter(window, input, "кэс");
-            Key(window, input, "Left");
-            Key(window, input, "Backspace");
-            Enter(window, input, "а");
-            Key(window, input, "Done");
-            Assert.Equal("кас", login.Text);
-            Assert.False(Visible(window, "TouchKeyboard"));
-
-            var password = Find<TextBox>(window, "UserPassword");
-            TapKeyboard(window, input, "UserPassword");
-            Key(window, input, "Shift");
-            Enter(window, input, "C");
-            Key(window, input, "Shift");
-            Enter(window, input, "ash");
-            Key(window, input, "Symbols");
-            Enter(window, input, "12@");
-            Assert.DoesNotContain("Cash12@", Find<TextBlock>(window, Keyboard + "Preview").Text);
-            Key(window, input, "Done");
-            Assert.Equal("Cash12@", password.Text);
-            Assert.NotEqual('\0', password.PasswordChar);
-            TapKeyboard(window, input, "UserPassword");
-            Key(window, input, "Numbers");
-            Enter(window, input, "9");
-            Key(window, input, "Cancel");
-            Assert.Equal("Cash12@", password.Text);
-            Assert.False(Visible(window, "TouchKeyboard"));
+            input.Tap(picker);
+            input.Tap(ComboOption(window, second));
+            Assert.Equal(second, picker.SelectedItem);
+            Assert.False(Find<Button>(window, "SignIn").IsEffectivelyEnabled); // Switching operator clears the PIN.
+            Digits(window, input, "005");
+            Tap(window, input, "PinClear");
+            Digits(window, input, "007");
+            Tap(window, input, "PinBackspace");
+            Digits(window, input, "2");
+            Assert.Equal(0, count);
+            Tap(window, input, "SignIn");
+            Assert.Equal("002", value);
+            Assert.Equal(1, count);
+            Assert.False(Find<Button>(window, "SignIn").IsEffectivelyEnabled);
+            Assert.DoesNotContain("002", Find<TextBlock>(window, "PinReadout").Text);
         }
         finally { window.Close(); }
         return Task.CompletedTask;
     });
 
     [Fact]
-    public Task ReturnManagerAndReceiptFieldsRemainReachableInCompactWindow() => Run((_, input, _) =>
+    public Task UnpairedTerminalDoesNotOfferAnEmployeeOrAllowSignIn() => Run(async (data, input, token) =>
     {
-        var window = new CashReturnWindow { Width = 640, Height = 520 };
+        var window = new StockWindow { Width = 800, Height = 600 };
         window.Show();
         try
         {
-            TapKeyboard(window, input, "OriginalReturnReceipt");
-            Enter(window, input, "ab");
-            Key(window, input, "Numbers");
-            Enter(window, input, "392");
-            Key(window, input, "Numbers");
-            Enter(window, input, "e");
-            Key(window, input, "Numbers");
-            Enter(window, input, "0091");
-            Key(window, input, "Numbers");
-            Enter(window, input, "c");
-            Key(window, input, "Numbers");
-            Enter(window, input, "2");
-            Key(window, input, "Done");
-            Assert.Equal("ab392e0091c2", Find<TextBox>(window, "OriginalReturnReceipt").Text);
-            var manager = Find<TextBox>(window, "ReturnManagerLogin");
-            TapKeyboard(window, input, "ReturnManagerLogin");
-            Enter(window, input, "manager");
-            Key(window, input, "Done");
-            Assert.Equal("manager", manager.Text);
+            var pane = window.FindControl<RegisterLoginPane>("SignInPanel")!;
+            var picker = pane.FindControl<ComboBox>("EmployeePicker")!;
+            var status = window.FindControl<TextBlock>("Message")!;
+            await WaitFor(() => status.Text?.Contains("не подключена", StringComparison.Ordinal) == true
+                && picker.IsEffectivelyEnabled, token);
+            var expectedId = new StockCache(Path.Combine(data, "stock-cache.db")).GetRegisterId();
+            Assert.Contains(expectedId.ToString("D"), status.Text);
+            Assert.Equal(0, picker.ItemCount);
+            Digits(window, input, "012345");
+            Assert.False(Find<Button>(window, "SignIn").IsEffectivelyEnabled);
+        }
+        finally { window.Close(); }
+    });
 
-            var password = Find<TextBox>(window, "ReturnManagerPassword");
-            TapKeyboard(window, input, "ReturnManagerPassword");
-            Enter(window, input, "manager");
-            Key(window, input, "Numbers");
-            Enter(window, input, "42");
-            Key(window, input, "Done");
-            Assert.Equal("manager42", password.Text);
-            Assert.NotEqual('\0', password.PasswordChar);
-            Assert.False(Find<Button>(window, "SaveReturn").IsEffectivelyEnabled);
-            input.Tap(Find<Button>(window, "CloseReturn"));
+    [Fact]
+    public Task ManagerDialogRequiresSelectionAndNeverShowsPinDigits() => Run((_, input, _) =>
+    {
+        var window = new ManagerPinWindow { Width = 520, Height = 525 };
+        var pane = window.FindControl<RegisterLoginPane>("ManagerLoginPane")!;
+        var employee = new PinEmployee(Guid.NewGuid().ToString(), "Старший смены", ["manager"]);
+        SetEmployees(pane, employee);
+        var submitCount = 0;
+        pane.SignInRequested += (_, _) => submitCount++;
+        window.Show();
+        try
+        {
+            var picker = Find<ComboBox>(window, "RegisterEmployeePicker");
+            Assert.False(Find<Button>(window, "SignIn").IsEffectivelyEnabled);
+            input.Tap(picker);
+            input.Tap(ComboOption(window, employee));
+            Digits(window, input, "03118");
+            Assert.Equal(0, submitCount);
+            Assert.Equal(new string('●', 5), Find<TextBlock>(window, "PinReadout").Text);
+            Tap(window, input, "CloseManagerPin");
             Assert.False(window.IsVisible);
+            Assert.Equal("", TakePin(pane));
         }
         finally { if (window.IsVisible) window.Close(); }
         return Task.CompletedTask;
     });
 
     [Fact]
-    public Task BonusCardAllowsLettersAndDigitsAndClosesByTouch() => Run((_, input, _) =>
+    public Task RefundReceiptNumberAcceptsHexWithoutKeyboardAndDoesNotTriggerLookup() => Run(async (_, input, token) =>
+    {
+        var window = new CashReturnWindow { Width = 700, Height = 535 };
+        window.Show();
+        try
+        {
+            Tap(window, input, "OpenReturnReceiptPad");
+            await WaitFor(() => window.OwnedWindows.Any(child => child.IsVisible), token);
+            var pad = Assert.Single(window.OwnedWindows, child => child.IsVisible);
+            Assert.False(Find<Button>(pad, "UseReturnReceiptNumber").IsEffectivelyEnabled);
+            foreach (var character in "00A1B2C3D4EF")
+                Tap(pad, input, (char.IsAsciiDigit(character) ? "Pin" : "Hex") + character);
+            Assert.True(Find<Button>(pad, "UseReturnReceiptNumber").IsEffectivelyEnabled);
+            var receipt = window.FindControl<TextBox>("OriginalReceipt")!;
+            Assert.True(string.IsNullOrEmpty(receipt.Text));
+            Tap(pad, input, "UseReturnReceiptNumber");
+            await WaitFor(() => receipt.Text == "00a1b2c3d4ef", token);
+            Assert.False(Find<Button>(window, "SaveReturn").IsEffectivelyEnabled);
+            Tap(window, input, "CloseReturn");
+            Assert.False(window.IsVisible);
+        }
+        finally { if (window.IsVisible) window.Close(); }
+    });
+
+    [Fact]
+    public Task BonusCardAcceptsLeadingZerosAndCanStillReceiveAlphanumericScan() => Run(async (_, input, token) =>
     {
         var window = new BonusCardWindow { Width = 520 };
         window.Show();
         try
         {
-            TapKeyboard(window, input, "BonusCardCode");
-            Enter(window, input, "loyal");
-            Key(window, input, "Numbers");
-            Enter(window, input, "123");
-            Key(window, input, "Done");
-            Assert.Equal("loyal123", Find<TextBox>(window, "BonusCardCode").Text);
+            var pad = await OpenNumber(window, input, "BonusCardCode", token);
+            Digits(pad, input, "00123");
+            Tap(pad, input, "RegisterNumber.Apply");
+            await WaitFor(() => Find<TextBox>(window, "BonusCardCode").Text == "00123", token);
             Assert.False(Find<Button>(window, "ApplyBonusCard").IsEffectivelyEnabled);
-            input.Tap(Find<Button>(window, "CloseBonusCard"));
+            pad = await OpenNumber(window, input, "BonusCardCode", token);
+            Digits(pad, input, "4");
+            Tap(pad, input, "RegisterNumber.Cancel");
+            await WaitFor(() => window.OwnedWindows.All(child => !child.IsVisible), token);
+            Assert.Equal("00123", Find<TextBox>(window, "BonusCardCode").Text);
+
+            // This one event represents a keyboard-wedge scanner, not manual cashier entry.
+            // TextBox remains an editable scanner target; the PIN pad is not forced open.
+            var card = Find<TextBox>(window, "BonusCardCode");
+            input.Tap(card);
+            card.SelectAll();
+            window.KeyTextInput("LOYALfixture");
+            Assert.Equal("LOYALfixture", card.Text);
+            Assert.DoesNotContain(window.OwnedWindows, child => child.IsVisible);
+            Tap(window, input, "CloseBonusCard");
             Assert.False(window.IsVisible);
         }
         finally { if (window.IsVisible) window.Close(); }
-        return Task.CompletedTask;
+    });
+
+    [Theory]
+    [InlineData(800, 600)]
+    [InlineData(1024, 600)]
+    public Task CheckoutControlsAndDecimalPadAreReachableInCompactLayout(int width, int height) => Run(async (_, input, token) =>
+    {
+        var window = new StockWindow { Width = width, Height = height };
+        window.Show();
+        try
+        {
+            // View geometry only. Authentication, stock and money are tested separately.
+            var signIn = window.FindControl<Control>("SignInPanel")!;
+            await WaitFor(() => signIn.IsEffectivelyEnabled, token);
+            signIn.IsVisible = false;
+            window.FindControl<Control>("StockPanel")!.IsVisible = true;
+            Flush();
+            foreach (var id in new[] { "AddProduct", "TakeCash", "TakeCard", "UseExactCash", "RegisterEgaisMode" })
+            {
+                var command = Find<Control>(window, id);
+                Assert.InRange(command.Bounds.Height, 44, height);
+                PointInWindow(command);
+            }
+            var owner = Find<TextBox>(window, "AddQuantity");
+            var previous = owner.Text;
+            var pad = await OpenNumber(window, input, "AddQuantity", token);
+            Tap(pad, input, "PinClear");
+            Digits(pad, input, "1");
+            Tap(pad, input, "PinSeparator");
+            Digits(pad, input, "025");
+            Assert.Equal(previous, owner.Text);
+            Tap(pad, input, "RegisterNumber.Apply");
+            await WaitFor(() => owner.Text == "1,025", token);
+            Assert.False(Find<Button>(window, "TakeCash").IsEffectivelyEnabled);
+            var mode = Find<Control>(window, "RegisterEgaisMode");
+            input.Tap(mode);
+            var excise = Find<TextBox>(window, "EgaisMarkInput");
+            Assert.True(excise.IsFocused);
+            window.KeyTextInput("SYNTHETIC-EGAIS");
+            Assert.Equal("SYNTHETIC-EGAIS", excise.Text);
+            input.Tap(mode);
+            var search = Find<TextBox>(window, "StockSearch");
+            Assert.True(search.IsFocused);
+            const string syntheticDataMatrix = "]d201200000000001521FIXTURE\u001d91TEST";
+            window.KeyTextInput(syntheticDataMatrix);
+            Assert.Equal(syntheticDataMatrix, search.Text);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Control>(), c => c.IsEffectivelyVisible
+                && (AutomationProperties.GetAutomationId(c) ?? "").StartsWith("TouchKeyboard", StringComparison.Ordinal));
+        }
+        finally { window.Close(); }
     });
 
     [Fact]
@@ -204,10 +295,14 @@ public sealed class TouchTests
     private static async Task Run(Func<string, TouchInput, CancellationToken, Task> test)
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(TouchTests));
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var data = Directory.CreateTempSubdirectory("retail-touch-");
-        var previous = Environment.GetEnvironmentVariable("RETAIL_REGISTER_DATA");
+        var previousData = Environment.GetEnvironmentVariable("RETAIL_REGISTER_DATA");
+        var previousKey = Environment.GetEnvironmentVariable("RETAIL_REGISTER_TERMINAL_KEY");
+        var previousKkt = Environment.GetEnvironmentVariable("RETAIL_KKT_DRIVER");
         Environment.SetEnvironmentVariable("RETAIL_REGISTER_DATA", data.FullName);
+        Environment.SetEnvironmentVariable("RETAIL_REGISTER_TERMINAL_KEY", null);
+        Environment.SetEnvironmentVariable("RETAIL_KKT_DRIVER", "emulator");
         try
         {
             await session.Dispatch(async () =>
@@ -219,7 +314,9 @@ public sealed class TouchTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable("RETAIL_REGISTER_DATA", previous);
+            Environment.SetEnvironmentVariable("RETAIL_REGISTER_DATA", previousData);
+            Environment.SetEnvironmentVariable("RETAIL_REGISTER_TERMINAL_KEY", previousKey);
+            Environment.SetEnvironmentVariable("RETAIL_KKT_DRIVER", previousKkt);
             // StockWindow construction uses local SQLite. Dispose idle pooled file handles on Windows.
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             data.Delete(recursive: true);
@@ -232,14 +329,45 @@ public sealed class TouchTests
             await Task.Delay(20, token);
     }
 
-    private static void TapKeyboard(Window w, TouchInput input, string id) =>
-        input.Tap(Find<Button>(w, "TouchKeyboardOpen." + id));
-    private static void Key(Window w, TouchInput input, string key) =>
-        input.Tap(Find<Button>(w, Keyboard + key));
-    private static void Enter(Window w, TouchInput input, string text)
+    private static void SetEmployees(RegisterLoginPane pane, params PinEmployee[] employees) =>
+        typeof(RegisterLoginPane).GetMethod("SetEmployees", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(pane, [employees]);
+
+    private static string TakePin(RegisterLoginPane pane) =>
+        (string)typeof(RegisterLoginPane).GetMethod("TakePin", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(pane, null)!;
+
+    private static ComboBoxItem ComboOption(Window window, PinEmployee employee)
     {
-        foreach (var character in text)
-            Key(w, input, "Key." + character);
+        Flush();
+        return Assert.Single(window.GetVisualDescendants().OfType<ComboBoxItem>(), item => item.IsEffectivelyVisible
+            && (Equals(item.Content, employee) || Equals(item.DataContext, employee)));
+    }
+
+    private static async Task<Window> OpenNumber(Window window, TouchInput input, string id, CancellationToken token)
+    {
+        Tap(window, input, "RegisterNumber." + id);
+        await WaitFor(() => window.OwnedWindows.Any(child => child.IsVisible), token);
+        return Assert.Single(window.OwnedWindows, child => child.IsVisible);
+    }
+
+    private static void Tap(Window window, TouchInput input, string id) => input.Tap(Find<Button>(window, id));
+
+    private static void Digits(Window window, TouchInput input, string text)
+    {
+        foreach (var digit in text) Tap(window, input, "Pin" + digit);
+    }
+
+    private static Point PointInWindow(Control target)
+    {
+        var top = Assert.IsAssignableFrom<TopLevel>(TopLevel.GetTopLevel(target));
+        Assert.True(target.Bounds.Width > 0 && target.Bounds.Height > 0,
+            $"Target {AutomationProperties.GetAutomationId(target)} is not laid out.");
+        var point = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), top);
+        Assert.NotNull(point);
+        Assert.True(new Rect(top.ClientSize).Contains(point.Value),
+            $"Target {AutomationProperties.GetAutomationId(target)} is outside the window at {point}.");
+        return point.Value;
     }
 
     private static T Find<T>(Window w, string id) where T : Control
@@ -281,10 +409,7 @@ public sealed class TouchTests
         {
             var top = Assert.IsAssignableFrom<TopLevel>(TopLevel.GetTopLevel(target));
             Assert.True(target.IsEffectivelyEnabled);
-            Assert.True(target.Bounds.Width > 0 && target.Bounds.Height > 0, $"Target {target.Name} is not laid out.");
-            var position = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), top);
-            Assert.NotNull(position);
-            Assert.True(new Rect(top.ClientSize).Contains(position.Value), $"Target {target.Name} outside the window at {position}");
+            var position = PointInWindow(target);
             var impl = Assert.IsAssignableFrom<Avalonia.Platform.ITopLevelImpl>(top.PlatformImpl);
             var root = Assert.IsAssignableFrom<IInputRoot>(impl.GetType().GetProperty("InputRoot")?.GetValue(impl));
             var post = Assert.IsType<Action<RawInputEventArgs>>(impl.GetType().GetProperty("Input", Instance)?.GetValue(impl));
@@ -296,7 +421,7 @@ public sealed class TouchTests
             post(Create(RawPointerEventType.TouchBegin, _timestamp));
             post(Create(RawPointerEventType.TouchEnd, _timestamp + 10));
             RawInputEventArgs Create(RawPointerEventType type, ulong timestamp) =>
-                (RawInputEventArgs)Event.Invoke([device, timestamp, root, type, position.Value, RawInputModifiers.None, id]);
+                (RawInputEventArgs)Event.Invoke([device, timestamp, root, type, position, RawInputModifiers.None, id]);
             Flush();
         }
 

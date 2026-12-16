@@ -115,6 +115,70 @@
               <ListBox Grid.Row="2" x:Name="AuditRows" AutomationProperties.Name="Результат сверки документа"/>
             </Grid>
           </TabItem>
+          <TabItem x:Name="RegisterAccessPage" Header="Доступ к кассе" IsVisible="False">
+            <ScrollViewer Margin="0,14,0,0" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Spacing="20" MaxWidth="900" HorizontalAlignment="Left">
+                <StackPanel Spacing="8">
+                  <TextBlock Text="PIN сотрудника" Classes="heading"/>
+                  <TextBlock Text="Найдите учётную запись с ролью кассира или менеджера. PIN для кассы не меняет пароль АРМ."
+                             Classes="caption"/>
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <TextBox x:Name="RegisterEmployeeLogin" AutomationProperties.Name="Логин сотрудника для поиска"
+                             PlaceholderText="Логин сотрудника в АРМ"/>
+                    <Button Grid.Column="1" Content="Найти сотрудника" Click="FindRegisterEmployee"/>
+                  </Grid>
+                  <Expander Header="Создать учётную запись кассира или менеджера">
+                    <StackPanel Spacing="8" Margin="0,8,0,8">
+                      <TextBlock Classes="caption" Text="Это пароль учётной записи, не PIN. Назначьте PIN отдельно после создания."/>
+                      <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                        <TextBox x:Name="NewRegisterEmployeeLogin" PlaceholderText="Новый логин" AutomationProperties.Name="Новый логин сотрудника"/>
+                        <TextBox Grid.Column="1" x:Name="NewRegisterEmployeePassword" PasswordChar="●" PlaceholderText="Пароль учётной записи"
+                                 AutomationProperties.Name="Пароль учётной записи сотрудника"/>
+                      </Grid>
+                      <WrapPanel Orientation="Horizontal">
+                        <CheckBox x:Name="NewRegisterEmployeeCashier" IsChecked="True" Content="Кассир" Margin="0,0,12,8"/>
+                        <CheckBox x:Name="NewRegisterEmployeeManager" Content="Менеджер" Margin="0,0,12,8"/>
+                        <Button Content="Создать сотрудника" Click="CreateRegisterEmployee"/>
+                      </WrapPanel>
+                    </StackPanel>
+                  </Expander>
+                  <TextBlock x:Name="RegisterEmployeeInfo" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                  <StackPanel x:Name="EmployeePinEdit" IsEnabled="False" Spacing="8">
+                    <TextBlock Text="Имя, которое будет видно в списке сотрудников на кассе"/>
+                    <TextBox x:Name="RegisterEmployeeName" AutomationProperties.Name="Имя на кассе"/>
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                      <TextBox x:Name="RegisterEmployeePin" PasswordChar="●" PlaceholderText="Новый PIN"
+                               AutomationProperties.Name="Новый PIN сотрудника"/>
+                      <TextBox Grid.Column="1" x:Name="RegisterEmployeePinAgain" PasswordChar="●" PlaceholderText="Повторите PIN"
+                               AutomationProperties.Name="Повтор PIN сотрудника"/>
+                    </Grid>
+                    <WrapPanel Orientation="Horizontal">
+                      <Button Classes="primary" Click="SaveRegisterPin" Content="Назначить PIN" Margin="0,0,10,8"/>
+                      <Button Click="RevokeRegisterPin" Content="Отозвать PIN" Margin="0,0,10,8"/>
+                      <CheckBox x:Name="ConfirmPinRevocation" Content="Подтверждаю отзыв PIN"/>
+                    </WrapPanel>
+                  </StackPanel>
+                </StackPanel>
+                <Border Height="1" Background="#BAC5CF"/>
+                <StackPanel Spacing="8">
+                  <TextBlock Text="Регистрация кассового терминала" Classes="heading"/>
+                  <TextBlock Classes="caption" Text="Скопируйте идентификатор терминала с экрана входа кассы. Сервер покажет новый ключ только один раз; передайте его администратору этой кассы защищённым способом."/>
+                  <TextBox x:Name="RegisterTerminalId" PlaceholderText="UUID терминала" AutomationProperties.Name="UUID кассы"/>
+                  <CheckBox x:Name="ConfirmRegisterTerminalChange" Content="Подтверждаю: выпуск или отзыв отключит старый ключ этой кассы."
+                            AutomationProperties.Name="Подтверждение замены или отзыва ключа кассы"/>
+                  <WrapPanel Orientation="Horizontal">
+                    <Button Classes="primary" Content="Выпустить ключ для кассы" Click="ProvisionRegisterTerminal" Margin="0,0,10,8"/>
+                    <Button Content="Отозвать ключ кассы" Click="RevokeRegisterTerminal" Margin="0,0,10,8"/>
+                  </WrapPanel>
+                  <Grid x:Name="RegisterTerminalKeyResult" IsVisible="False" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                    <TextBox x:Name="RegisterTerminalKey" IsReadOnly="True" PasswordChar="●" AutomationProperties.Name="Новый ключ кассы"/>
+                    <Button Grid.Column="1" Content="Скопировать ключ" Click="CopyRegisterTerminalKey"/>
+                    <Button Grid.Column="2" Content="Скрыть и очистить" Click="ClearRegisterTerminalKey"/>
+                  </Grid>
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+          </TabItem>
         </TabControl>
       </Grid>
     </Grid>

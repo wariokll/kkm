@@ -12,7 +12,7 @@ internal sealed record OfficeRights(bool Clerk, bool Accountant)
         new(roles.Any(r => r is "stock_clerk" or "admin"), roles.Any(r => r is "accountant" or "admin"));
 }
 
-internal sealed class OfficeClient : IAsyncDisposable
+internal sealed partial class OfficeClient : IAsyncDisposable
 {
     private readonly GrpcChannel channel;
     private readonly Accounts.AccountsClient accounts;
@@ -59,7 +59,7 @@ internal sealed class OfficeClient : IAsyncDisposable
     internal async Task CheckSessionAsync()
     {
         var current = await accounts.GetCurrentUserAsync(new(), Call);
-        if (current.Id != User.Id || OfficeRights.For(current.Roles) != Rights)
+        if (current.Id != User.Id || OfficeRights.For(current.Roles) != Rights || current.Roles.Contains("admin") != CanManageRegisterAccess)
             throw new RpcException(new Status(StatusCode.Unauthenticated, "Role changed"));
     }
 

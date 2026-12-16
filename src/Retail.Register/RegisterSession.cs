@@ -16,12 +16,13 @@ public sealed partial class RegisterSession : IDisposable
     private readonly Loyalty.LoyaltyClient _loyalty;
     private readonly Guid _registerId;
     private readonly RegisterOfflineTicket? _offlineTicket;
+    private readonly bool _pinManager;
     private readonly DateTimeOffset _onlineUntil = DateTimeOffset.UtcNow.AddHours(8);
     private Metadata? _headers;
     private readonly SemaphoreSlim _bonusCheckout = new(1, 1);
     private bool _syncChecksums;
 
-    private RegisterSession(GrpcChannel channel, string origin, Session session, Guid registerId = default, byte[]? receiptKey = null)
+    private RegisterSession(GrpcChannel channel, string origin, Session session, Guid registerId = default, byte[]? receiptKey = null, bool pinManager = false)
     {
         _channel = channel;
         _stock = new Stock.StockClient(channel);
@@ -30,6 +31,8 @@ public sealed partial class RegisterSession : IDisposable
         _registerId = registerId;
         _offlineTicket = session.OfflineTicket;
         _receiptKey = receiptKey;
+        _receiptKeyId = session.RegisterReceiptKeyId.Length > 0 ? session.RegisterReceiptKeyId : session.OfflineTicket?.ReceiptKeyId;
+        _pinManager = pinManager;
         Origin = origin;
         User = session.User;
         _syncChecksums = session.SyncChecksumVersion >= 1;
@@ -43,8 +46,9 @@ public sealed partial class RegisterSession : IDisposable
     public string Origin { get; }
     public User User { get; private set; }
     public bool IsOffline { get; private set; }
-    public bool CanWorkOffline => _offlineTicket is null ? _headers is not null && DateTimeOffset.UtcNow < _onlineUntil
-        : StockCache.IsValidOfflineTicket(_offlineTicket, DateTimeOffset.UtcNow);
+    public bool CanWorkOffline => !_pinManager && (_offlineTicket is null
+        ? _headers is not null && DateTimeOffset.UtcNow < _onlineUntil
+        : StockCache.IsValidOfflineTicket(_offlineTicket, DateTimeOffset.UtcNow));
 
     public static bool CanUseRegister(User user) => user.Roles.Contains("admin") || user.Roles.Contains("cashier");
 

@@ -35,6 +35,7 @@ internal sealed class RetailTokenHandler(IOptionsMonitor<AuthenticationSchemeOpt
         {
             claims.Add(new Claim(IRegisterReceiptAuthority.RegisterClaim, register.ToString()));
         }
+        if (session.IsPin) claims.Add(new Claim(IRegisterReceiptAuthority.PinClaim, "true"));
         claims.AddRange(user.Roles.Select(role => new Claim(ClaimTypes.Role, role)));
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, SchemeName));
         return AuthenticateResult.Success(new AuthenticationTicket(principal, SchemeName));

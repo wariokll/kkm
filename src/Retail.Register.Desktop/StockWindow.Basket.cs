@@ -61,7 +61,7 @@ public partial class StockWindow
 
     private async Task AddSelectedProductAsync()
     {
-        if (_session is not { } session || _cache is not { } cache || _busy || !CanEditBasket)
+        if (_session is not { } session || _cache is not { } cache || _busy || !CanEditBasket || EgaisMode.IsChecked == true)
         {
             return;
         }
@@ -103,6 +103,7 @@ public partial class StockWindow
             var quantity = ParseQuantity(AddQuantity.Text);
             var added = byBarcode ? basket.AddBarcode(term, quantity) : basket.AddProduct(selected!.Item.ProductId, quantity);
             _basket = basket;
+            RememberProduct(session, added.Product, byBarcode ? term : selected!.Item.Barcode);
             ShowBasket(added.Product.Id);
             BasketMessage.Text = "";
             AddQuantity.Text = "1";
@@ -180,15 +181,6 @@ public partial class StockWindow
         RemoveBasketLine.IsEnabled = line is not null && CanEditBasket;
         BasketQuantity.IsEnabled = SetBasketQuantity.IsEnabled = RemoveBasketLine.IsEnabled && line!.MarkingCodes is null;
         BasketQuantity.Text = line is null ? "" : FormatQuantity(line.QuantityMilli);
-    }
-
-    private void OnBasketQuantityKeyDown(object? sender, KeyEventArgs args)
-    {
-        if (args.Key == Key.Enter)
-        {
-            args.Handled = true;
-            EditBasketQuantity();
-        }
     }
 
     private void OnSetBasketQuantity(object? sender, RoutedEventArgs args) => EditBasketQuantity();
@@ -281,15 +273,16 @@ public partial class StockWindow
         }
 
         var rows = _basket?.Lines.Select(line => new BasketRow(line,
-            $"{line.Product.Name}   {FormatQuantity(line.QuantityMilli)} {line.Product.Unit}   {FormatMoney(line.TotalKopecks)}"
+            $"{FormatQuantity(line.QuantityMilli)} {line.Product.Unit}"
             + (line.DiscountKopecks > 0 ? $"   Скидка {FormatMoney(line.DiscountKopecks)}" : "")
             + (line.Product.RequiresEgaisMark ? $"   Марки {line.EgaisMarks?.Count ?? 0}/{FormatQuantity(line.QuantityMilli)}" : "")
-            + (line.MarkingCodes is { } marks ? $"   Проверено марок: {marks.Count}" : ""))).ToArray() ?? [];
+            + (line.MarkingCodes is { } marks ? $"   Проверено марок: {marks.Count}" : ""), FormatMoney(line.TotalKopecks))).ToArray() ?? [];
         BasketResults.ItemsSource = rows;
+        BasketEmpty.IsVisible = rows.Length == 0;
         BasketResults.SelectedItem = rows.FirstOrDefault(row => row.Line.Product.Id == selectedId);
         var editable = CanEditBasket;
         ClearBasket.IsEnabled = HoldBasketButton.IsEnabled = BonusCardButton.IsEnabled = editable && rows.Length > 0;
-        AddProductButton.IsEnabled = editable;
+        AddProductButton.IsEnabled = OpenRegisterCatalog.IsEnabled = editable && EgaisMode.IsChecked != true;
         EgaisMarkInput.IsEnabled = ApplyEgaisMarkButton.IsEnabled = editable;
         HeldBasketsButton.IsEnabled = editable && rows.Length == 0;
         UpdateCashControls();
@@ -312,35 +305,36 @@ public partial class StockWindow
 
     private void ShowBasketAmounts()
     {
-        BasketTotal.Text = $"Итого {FormatMoney(_basket?.TotalKopecks ?? 0)}";
-        if (_basket is { } basket)
+        BasketTotal.Text = FormatMoney(_basket?.TotalKopecks ?? 0);
+        PaymentTitle.Text = "К ОПЛАТЕ";
+        BasketDetail.Text = "";
+        PaymentWarning.IsVisible = _basket?.HasMarkingCodes == true && !CanPayMarkedCash;
+        PaymentWarning.Text = PaymentWarning.IsVisible ? MarkingPaymentUnavailable : "";
+        if (_basket is not { } basket) return;
+
+        var detail = $"НДС {FormatMoney(basket.VatKopecks)}";
+        if (basket.DiscountKopecks > 0) detail += $" · Скидка {FormatMoney(basket.DiscountKopecks)}";
+        if (basket.BonusCard is { } card)
         {
-            if (basket.HasMarkingCodes && !CanPayMarkedCash)
+            var bonus = TryReadCash(BonusPayment.Text, out var amount) && amount <= basket.MaximumBonusPaymentKopecks ? amount : 0;
+            detail += $" · {card.CustomerName} · К начислению {FormatBonus(basket.EstimateBonus(bonus))}";
+            if (bonus > 0)
             {
-                BasketTotal.Text += "\n" + MarkingPaymentUnavailable;
-            }
-            BasketTotal.Text += $"   НДС {FormatMoney(basket.VatKopecks)}";
-            if (basket.DiscountKopecks > 0)
-            {
-                BasketTotal.Text += $"   Скидка {FormatMoney(basket.DiscountKopecks)}";
-            }
-            if (basket.BonusCard is { } card)
-            {
-                var bonus = TryReadCash(BonusPayment.Text, out var amount) && amount <= basket.MaximumBonusPaymentKopecks ? amount : 0;
-                var cash = basket.TotalKopecks - bonus;
-                var earned = basket.EstimateBonus(bonus);
-                BasketTotal.Text += $"\n{card.CustomerName} · К начислению {FormatBonus(earned)}";
-                if (bonus > 0)
-                {
-                    BasketTotal.Text += $"\nНаличными {FormatMoney(cash)}";
-                }
+                PaymentTitle.Text = "НАЛИЧНЫМИ К ОПЛАТЕ";
+                BasketTotal.Text = FormatMoney(basket.TotalKopecks - bonus);
+                detail = $"Из {FormatMoney(basket.TotalKopecks)} · бонусы {FormatBonus(bonus)} · {detail}";
             }
         }
+        BasketDetail.Text = detail;
     }
 
     private void ResetBasket()
     {
         _pendingEgaisPayment = false;
+        EgaisMode.IsChecked = false;
+        UpdateScanMode();
+        _recentSession = null;
+        _recentItems.Clear();
         SetPendingCardSale(null);
         _basket = null;
         ShowBasket();
@@ -402,6 +396,13 @@ public partial class StockWindow
     private const string MarkingPaymentUnavailable = "Оплата маркированного чека пока недоступна.";
     private bool CanPayMarkedCash => _fiscalDevice is IMarkingFiscalDevice && _session is { IsOffline: false };
 
+    private static CatalogRow MakeCatalogRow(StockItem item, bool hasBalances)
+    {
+        var quantity = (item.QuantityMilli / 1000m).ToString("0.###", Russian);
+        var text = hasBalances ? $"{item.Barcode}   ·   Остаток: {quantity} {item.UnitSymbol}".Trim(' ', '·') : item.Barcode;
+        return new CatalogRow(item, text);
+    }
+
     private sealed record CatalogRow(StockItem Item, string Text);
-    private sealed record BasketRow(BasketLine Line, string Text);
+    private sealed record BasketRow(BasketLine Line, string Text, string Amount);
 }

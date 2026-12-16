@@ -37,7 +37,8 @@ public sealed class RegisterApplication : Application
     {
         Styles.Add(new FluentTheme());
         TouchStyles.AddTo(Styles);
-        TouchKeyboard.Install();
+        RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Light;
+        RegisterNumberEntry.Install();
     }
 
     public override void OnFrameworkInitializationCompleted()

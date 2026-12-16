@@ -40,6 +40,12 @@ if (args is ["access", var accessEndpoint] && Uri.TryCreate(accessEndpoint, UriK
     return 0;
 }
 
+if (args is ["register-pin", var pinEndpoint] && Uri.TryCreate(pinEndpoint, UriKind.Absolute, out var pinAddress))
+{
+    await RegisterPinScenario.RunAsync(pinAddress);
+    return 0;
+}
+
 if (args is ["directory", var directoryEndpoint] && Uri.TryCreate(directoryEndpoint, UriKind.Absolute, out var directoryAddress))
 {
     await DirectoryScenario.RunAsync(directoryAddress);
@@ -194,6 +200,7 @@ Console.Error.WriteLine("""
       inventory <address>
       reception <address>
       access <address>
+      register-pin <address>
       directory <address>
       catalog <address>
       commercial <address>
