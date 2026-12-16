@@ -47,7 +47,7 @@ EOF
         for unit in retail-server.service retail-backup.service retail-backup.timer retail-monitor.service retail-monitor.timer; do
             install -Dm644 "$here/$unit" "$folder/usr/lib/systemd/system/$unit"
         done
-        for command in retail_ops.py retail_update.py retail_wal.py retail_diagnostics.py retail_watch.py retail_register_update.py; do
+        for command in retail_ops.py retail_update.py retail_wal.py retail_diagnostics.py retail_watch.py retail_register_update.py retail_restore_drill.py; do
             install -Dm644 "$here/$command" "$folder/opt/retail/tools/$command"
         done
     else
