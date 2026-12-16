@@ -7,13 +7,18 @@ namespace Retail.Server.Access;
 internal sealed partial class AccountService
 {
     [AllowAnonymous]
-    public override Task<RegisterPinListReply> RegisterPinList(RegisterPinListRequest request, ServerCallContext context) =>
-        accounts.RegisterPinListAsync(ParseTerminal(request.RegisterId, request.TerminalKey), request.TerminalKey, context.CancellationToken);
+    public override Task<RegisterPinListReply> RegisterPinList(RegisterPinListRequest request, ServerCallContext context)
+    {
+        var register = ParseTerminal(request.RegisterId, request.TerminalKey);
+        pinCertificatePolicy.Require(context.GetHttpContext(), register);
+        return accounts.RegisterPinListAsync(register, request.TerminalKey, context.CancellationToken);
+    }
 
     [AllowAnonymous]
     public override Task<Session> RegisterPinLogin(RegisterPinLoginRequest request, ServerCallContext context)
     {
         var register = ParseTerminal(request.RegisterId, request.TerminalKey);
+        pinCertificatePolicy.Require(context.GetHttpContext(), register);
         var employee = ParseUuid(request.UserId);
         var publicKey = request.RegisterReceiptPublicKey;
         if (!IsPin(request.Pin) || publicKey.Length != 0 && (request.Manager || !IsRegisterPublicKey(publicKey.Span)))

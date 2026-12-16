@@ -5,6 +5,14 @@ set -euo pipefail
 umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 server_dll="$PWD/src/Retail.Server/bin/Release/net10.0/Retail.Server.dll"
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --bind-pin ) ]]; then
+  printf 'Usage: %s [--bind-pin]\n' "$0" >&2
+  exit 2
+fi
+bind_pin=${1:-}
+for variable in $(compgen -e RetailRegisterTls__) $(compgen -e KKM_PIN_UI_MTLS_); do
+  unset "$variable"
+done
 
 for tool in dotnet openssl initdb pg_ctl createdb; do command -v "$tool" >/dev/null; done
 case "$(uname -m)" in
@@ -18,11 +26,15 @@ dotnet build tests/Retail.Register.Desktop.Tests -c Release -m:1 -p:UseSharedCom
 
 work=$(mktemp -d)
 server_pid=
-cleanup() {
+stop_server() {
   if [[ -n "$server_pid" ]]; then
     kill "$server_pid" 2>/dev/null || true
     wait "$server_pid" 2>/dev/null || true
+    server_pid=
   fi
+}
+cleanup() {
+  stop_server
   if [[ -f "$work/data/postmaster.pid" ]]; then
     pg_ctl -D "$work/data" -m fast stop >/dev/null 2>&1 || true
   fi
@@ -84,32 +96,65 @@ export RetailRegisterPin__Pepper="$(openssl rand -hex 32)"
 export RetailRegisterTls__Enabled=true RetailRegisterTls__ListenAddress=127.0.0.1
 export RetailRegisterTls__ServerCertificatePath="$work/server.pfx"
 export RetailRegisterTls__ServerCertificatePassword="$KKM_FIXTURE_PFX_PASSWORD"
-export RetailRegisterTls__AllowedClientSha256__0="$(openssl x509 -in "$work/allowed.crt" -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)"
+fingerprint() { openssl x509 -in "$work/$1.crt" -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1; }
+if [[ -n "$bind_pin" ]]; then
+  issue renewal client
+  issue second client
+  export KKM_PIN_UI_MTLS_BOUND_REGISTER_ID=7a9117e3-7d12-4aa2-8ed3-7a8b8e3fcdf3
+  export KKM_PIN_UI_MTLS_SECOND_REGISTER_ID=e7270610-3e6e-4046-8108-09c85443ea3e
+  export KKM_PIN_UI_MTLS_BLOCKED_REGISTER_ID=5e42ff20-212d-4ad3-baf2-1797c91e7cfb
+  export KKM_PIN_UI_MTLS_RENEWAL_PATH="$work/renewal.pfx" KKM_PIN_UI_MTLS_SECOND_PATH="$work/second.pfx"
+  export RetailRegisterTls__BindPinToRegister=true
+  export RetailRegisterTls__PinBindings__0__RegisterId="$KKM_PIN_UI_MTLS_BOUND_REGISTER_ID"
+  export RetailRegisterTls__PinBindings__0__ClientSha256__0="$(fingerprint allowed)"
+  export RetailRegisterTls__PinBindings__0__ClientSha256__1="$(fingerprint renewal)"
+  export RetailRegisterTls__PinBindings__1__RegisterId="$KKM_PIN_UI_MTLS_SECOND_REGISTER_ID"
+  export RetailRegisterTls__PinBindings__1__ClientSha256__0="$(fingerprint second)"
+  export RetailRegisterTls__PinBindings__2__RegisterId="$KKM_PIN_UI_MTLS_BLOCKED_REGISTER_ID"
+  export RetailRegisterTls__PinBindings__2__Blocked=true
+else
+  export RetailRegisterTls__AllowedClientSha256__0="$(fingerprint allowed)"
+fi
 
-(
-  # A developer's appsettings or ambient integration credentials must not reach this server.
-  for variable in $(compgen -e); do
-    case "$variable" in
-      PATH|DOTNET_ROOT|JournalPort|ConnectionStrings__Journal|RetailAdmin__Login|RetailAdmin__Password|RetailRegisterPin__Pepper|RetailRegisterTls__Enabled|RetailRegisterTls__ListenAddress|RetailRegisterTls__Port|RetailRegisterTls__ServerCertificatePath|RetailRegisterTls__ServerCertificatePassword|RetailRegisterTls__AllowedClientSha256__0) ;;
-      *) unset "$variable" ;;
-    esac
+start_server() {
+  (
+    # A developer's appsettings or ambient integration credentials must not reach this server.
+    for variable in $(compgen -e); do
+      case "$variable" in
+        PATH|DOTNET_ROOT|JournalPort|ConnectionStrings__Journal|RetailAdmin__Login|RetailAdmin__Password|RetailRegisterPin__Pepper|RetailRegisterTls__*) ;;
+        *) unset "$variable" ;;
+      esac
+    done
+    export HOME="$work" DOTNET_EnableDiagnostics=0
+    cd "$work"
+    exec dotnet "$server_dll"
+  ) >"$work/server.log" 2>&1 &
+  server_pid=$!
+  local ready=false
+  for attempt in {1..100}; do
+    kill -0 "$server_pid" 2>/dev/null || break
+    if (: >"/dev/tcp/127.0.0.1/$JournalPort") 2>/dev/null; then ready=true; break; fi
+    sleep .2
   done
-  export HOME="$work" DOTNET_EnableDiagnostics=0
-  cd "$work"
-  exec dotnet "$server_dll"
-) >"$work/server.log" 2>&1 &
-server_pid=$!
-ready=false
-for attempt in {1..100}; do
-  kill -0 "$server_pid" 2>/dev/null || break
-  if (: >"/dev/tcp/127.0.0.1/$JournalPort") 2>/dev/null; then ready=true; break; fi
-  sleep .2
-done
-if [[ $ready != true ]]; then cat "$work/server.log" >&2; exit 1; fi
+  if [[ $ready != true ]]; then cat "$work/server.log" >&2; return 1; fi
+}
 
-# Process-only trust root for this smoke. The name on the certificate is still checked.
-SSL_CERT_FILE="$work/root.crt" KKM_PIN_UI_LIVE=disposable-loopback KKM_PIN_UI_MTLS_PORT="$RetailRegisterTls__Port" \
-  RETAIL_REGISTER_CLIENT_CERTIFICATE_PATH="$work/allowed.pfx" RETAIL_REGISTER_CLIENT_CERTIFICATE_PASSWORD="$KKM_FIXTURE_PFX_PASSWORD" \
-  KKM_PIN_UI_MTLS_UNLISTED_CERTIFICATE_PATH="$work/unlisted.pfx" \
-  dotnet test tests/Retail.Register.Desktop.Tests -c Release -r "$rid" --no-build -p:RegisterPinLive=true \
-    --filter 'FullyQualifiedName~LocalPinLoginAndManagerConfirmation'
+run_smoke() {
+  # Process-only trust root for this smoke. The name on the certificate is still checked.
+  SSL_CERT_FILE="$work/root.crt" KKM_PIN_UI_LIVE=disposable-loopback KKM_PIN_UI_MTLS_PORT="$RetailRegisterTls__Port" \
+    RETAIL_REGISTER_CLIENT_CERTIFICATE_PATH="$work/$1.pfx" RETAIL_REGISTER_CLIENT_CERTIFICATE_PASSWORD="$KKM_FIXTURE_PFX_PASSWORD" \
+    KKM_PIN_UI_MTLS_UNLISTED_CERTIFICATE_PATH="$work/unlisted.pfx" \
+    dotnet test tests/Retail.Register.Desktop.Tests -c Release -r "$rid" --no-build -p:RegisterPinLive=true \
+      --filter 'FullyQualifiedName~LocalPinLoginAndManagerConfirmation'
+}
+
+start_server
+run_smoke allowed
+if [[ -n "$bind_pin" ]]; then
+  printf '\nRestarting on the same PostgreSQL database after removing only the old fingerprint.\n'
+  stop_server
+  unset RetailRegisterTls__PinBindings__0__ClientSha256__0
+  export KKM_PIN_UI_MTLS_RETIRED_PATH="$work/allowed.pfx"
+  start_server
+  run_smoke renewal
+fi

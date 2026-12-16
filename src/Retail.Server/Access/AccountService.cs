@@ -6,7 +6,7 @@ using Retail.Access.V1;
 
 namespace Retail.Server.Access;
 
-internal sealed partial class AccountService(AccountStore accounts) : Accounts.AccountsBase
+internal sealed partial class AccountService(AccountStore accounts, RegisterPinCertificatePolicy pinCertificatePolicy) : Accounts.AccountsBase
 {
     [AllowAnonymous]
     public override async Task<Session> Login(LoginRequest request, ServerCallContext context)

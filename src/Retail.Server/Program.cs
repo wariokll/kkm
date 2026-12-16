@@ -50,6 +50,7 @@ builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 builder.Services.AddSingleton<IPasswordHasher<string>, PasswordHasher<string>>();
 builder.Services.AddSingleton<AccountStore>();
+builder.Services.AddSingleton(registerTls?.PinCertificatePolicy ?? RegisterPinCertificatePolicy.Disabled);
 builder.Services.AddSingleton<IRegisterReceiptAuthority>(services => services.GetRequiredService<AccountStore>());
 builder.Services.AddSingleton<NpgsqlDataSource>(_ => NpgsqlDataSource.Create(connectionString));
 builder.Services.AddHealthChecks().AddCheck<JournalDatabaseHealth>("postgres", tags: ["ready"], timeout: TimeSpan.FromSeconds(3));

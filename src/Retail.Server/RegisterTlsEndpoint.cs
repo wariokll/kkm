@@ -4,17 +4,28 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
+using Retail.Server.Access;
 using Retail.Transport;
 
 namespace Retail.Server;
 
 internal sealed class RegisterTlsEndpoint(IPAddress address, int port, X509Certificate2 serverCertificate,
-    HashSet<string> allowedClientCertificates) : IDisposable
+    HashSet<string> allowedClientCertificates, RegisterPinCertificatePolicy pinCertificatePolicy) : IDisposable
 {
+    internal RegisterPinCertificatePolicy PinCertificatePolicy => pinCertificatePolicy;
+
     internal static RegisterTlsEndpoint? Load(IConfiguration configuration, int journalPort)
     {
         var section = configuration.GetSection("RetailRegisterTls");
-        if (!section.GetValue("Enabled", false)) return null;
+        var bindPin = section.GetValue("BindPinToRegister", false);
+        var pinBindings = section.GetSection("PinBindings").GetChildren().ToArray();
+        if (!bindPin && pinBindings.Length != 0)
+            throw new InvalidOperationException("RetailRegisterTls:PinBindings requires BindPinToRegister.");
+        if (!section.GetValue("Enabled", false))
+        {
+            if (bindPin) throw new InvalidOperationException("RetailRegisterTls:BindPinToRegister requires Enabled.");
+            return null;
+        }
 
         var port = section.GetValue("Port", 5443);
         if (port is < 1 or > 65535 || port == journalPort)
@@ -26,8 +37,37 @@ internal sealed class RegisterTlsEndpoint(IPAddress address, int port, X509Certi
 
         var fingerprints = section.GetSection("AllowedClientSha256").GetChildren()
             .Select(child => child.Value?.Trim() ?? "").ToArray();
-        if (fingerprints.Length == 0 || fingerprints.Any(value => value.Length != 64 || !value.All(char.IsAsciiHexDigit)))
+        Dictionary<string, Guid> registersByFingerprint = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<Guid> boundRegisters = [];
+        if (bindPin)
+        {
+            if (fingerprints.Length != 0 || pinBindings.Length == 0)
+                throw new InvalidOperationException("RetailRegisterTls:BindPinToRegister requires PinBindings instead of AllowedClientSha256.");
+
+            foreach (var binding in pinBindings)
+            {
+                if (!Guid.TryParseExact(binding["RegisterId"], "D", out var register) || register == Guid.Empty
+                    || !boundRegisters.Add(register))
+                    throw new InvalidOperationException("RetailRegisterTls:PinBindings requires a different valid register UUID on each entry.");
+
+                var clientSection = binding.GetSection("ClientSha256");
+                var clients = clientSection.GetChildren().Select(child => child.Value?.Trim() ?? "").ToArray();
+                var blocked = binding.GetValue("Blocked", false);
+                if (clientSection.Value is not null || (blocked ? clients.Length != 0 : clients.Length == 0))
+                    throw new InvalidOperationException("RetailRegisterTls:PinBindings requires a list of SHA-256 fingerprints or Blocked=true, not both.");
+
+                foreach (var fingerprint in clients)
+                {
+                    if (!ValidFingerprint(fingerprint) || !registersByFingerprint.TryAdd(fingerprint, register))
+                        throw new InvalidOperationException("RetailRegisterTls:PinBindings requires distinct SHA-256 leaf certificate fingerprints.");
+                }
+            }
+            fingerprints = registersByFingerprint.Keys.ToArray();
+        }
+        else if (fingerprints.Length == 0 || fingerprints.Any(value => !ValidFingerprint(value)))
+        {
             throw new InvalidOperationException("RetailRegisterTls:AllowedClientSha256 must contain exact SHA-256 leaf certificate fingerprints.");
+        }
 
         var path = section["ServerCertificatePath"];
         var password = section["ServerCertificatePassword"];
@@ -39,7 +79,8 @@ internal sealed class RegisterTlsEndpoint(IPAddress address, int port, X509Certi
         {
             if (!certificate.HasPrivateKey || !TlsCertificateUsage.IsCurrentLeafFor(certificate, TlsCertificateUsage.ServerAuth))
                 throw new InvalidOperationException("RetailRegisterTls requires a current server TLS leaf certificate with a private key.");
-            return new RegisterTlsEndpoint(address, port, certificate, new(fingerprints, StringComparer.OrdinalIgnoreCase));
+            return new RegisterTlsEndpoint(address, port, certificate, new(fingerprints, StringComparer.OrdinalIgnoreCase),
+                bindPin ? new RegisterPinCertificatePolicy(address, port, registersByFingerprint, boundRegisters) : RegisterPinCertificatePolicy.Disabled);
         }
         catch
         {
@@ -47,6 +88,8 @@ internal sealed class RegisterTlsEndpoint(IPAddress address, int port, X509Certi
             throw;
         }
     }
+
+    private static bool ValidFingerprint(string value) => value.Length == 64 && value.All(char.IsAsciiHexDigit);
 
     internal void Listen(KestrelServerOptions options) => options.Listen(address, port, listener =>
     {
