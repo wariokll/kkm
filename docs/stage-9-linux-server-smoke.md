@@ -5,7 +5,9 @@
 Linux. Для smoke нужны Bash, Python 3, curl с поддержкой HTTP/2,
 инструменты PostgreSQL 17 (`initdb`, `pg_ctl`, `psql` в PATH
 или `PG_BIN`) и системные библиотеки, объявленные пакетом. Отдельный .NET SDK
-или runtime не используется.
+или runtime для самого сервера не используется. Для опционального
+[сквозного сенсорного теста](register-pin-and-checkout.md#сквозной-автоматический-прогон)
+нужен .NET 10 SDK.
 
 ```bash
 (

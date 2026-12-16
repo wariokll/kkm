@@ -5,7 +5,7 @@ umask 077
 ulimit -c 0
 
 fail() { printf 'Linux server smoke: %s\n' "$*" >&2; exit 1; }
-(( $# == 1 )) || fail 'usage: smoke-linux-server.sh PATH/TO/Retail.Server'
+(( $# >= 1 && $# <= 2 )) || fail 'usage: smoke-linux-server.sh PATH/TO/Retail.Server [TOUCH_TEST_DLL]'
 [[ "$(uname -s)" == Linux ]] || fail 'Linux is required'
 (( EUID != 0 )) || fail 'run as an unprivileged user, not root'
 server=$(realpath -e -- "$1") || fail 'server executable not found'
@@ -39,6 +39,13 @@ curl_bin=$(command -v curl) || fail 'curl with HTTP/2 support is required'
 curl_version=$(LC_ALL=C "$curl_bin" -q --version) || fail 'cannot read curl capabilities'
 grep -Eq '^Features: .*\bHTTP2\b' <<<"$curl_version" || fail 'curl with HTTP/2 support is required'
 python_bin=$(command -v python3) || fail 'Python 3 is required'
+touch_tests=
+if (( $# == 2 )); then
+    touch_tests=$(realpath -e -- "$2") || fail 'touch test assembly not found'
+    [[ -s "$touch_tests" && ${touch_tests##*/} == Retail.Register.Desktop.Tests.dll ]] ||
+        fail 'expected Retail.Register.Desktop.Tests.dll built with RegisterPinLive=true'
+    dotnet_bin=$(command -v dotnet) || fail '.NET 10 SDK is required for the optional headless test'
+fi
 
 work=$(mktemp -d -- "${TMPDIR:-/tmp}/retail-server-smoke.XXXXXXXX")
 server_pid=
@@ -89,10 +96,10 @@ import socket
 with socket.socket() as db, socket.socket() as app:
     db.bind(("127.0.0.1", 0))
     app.bind(("127.0.0.1", 0))
-    print(db.getsockname()[1], app.getsockname()[1], *(secrets.token_hex(32) for _ in range(3)))
+    print(db.getsockname()[1], app.getsockname()[1], *(secrets.token_hex(32) for _ in range(4)))
 PY
 )
-read -r dbport serverport bootstrap_password db_password admin_password <<<"$configuration"
+read -r dbport serverport bootstrap_password db_password admin_password pin_pepper <<<"$configuration"
 unset configuration
 printf '%s\n' "$bootstrap_password" >"$work/pgpass"
 clean_env timeout 35s "$initdb" -D "$work/pg" -U smoke_bootstrap --auth=scram-sha-256 \
@@ -145,6 +152,7 @@ start_server() {
         exec env -i PATH=/usr/bin:/bin HOME="$work/home" TMPDIR="$work" LC_ALL=C \
             DOTNET_EnableDiagnostics=0 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_BUNDLE_EXTRACT_BASE_DIR="$work/bundle" \
             JournalPort="$serverport" RetailAdmin__Login=admin RetailAdmin__Password="$admin_password" \
+            RetailRegisterPin__Pepper="$pin_pepper" \
             ConnectionStrings__Journal="Host=127.0.0.1;Port=$dbport;Username=retail_smoke_app;Database=$db;Password=$db_password;Timeout=2" \
             "$server"
     ) >"$work/$log" 2>&1 &
@@ -183,7 +191,7 @@ bootstrap_sql retail_smoke -c 'GRANT CREATE ON SCHEMA public TO pg_database_owne
 unset bootstrap_password
 
 start_server server.log retail_smoke
-unset admin_password
+unset pin_pepper
 # Verify this app reached its own bind before probing the port.
 started=false
 for attempt in {1..100}; do
@@ -218,6 +226,33 @@ SQL
 unset db_password
 printf 'PASS PostgreSQL 17: restricted application role initialized audit, access and inventory schema\n'
 printf 'PASS HTTP/2: live=200 ready=200\n'
+
+if [[ -n "$touch_tests" ]]; then
+    touch_case=CompactCashSaleFromPinToSingleFiscalReceiptAndStockMovement
+    if ! clean_env DOTNET_ROOT="${DOTNET_ROOT:-}" DOTNET_CLI_HOME="$work/home" DOTNET_NOLOGO=1 \
+        DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 AVALONIA_TELEMETRY_OPTOUT=1 \
+        KKM_PIN_UI_LIVE=disposable-loopback RETAIL_KKT_DRIVER=emulator JournalPort="$serverport" \
+        RetailAdmin__Login=admin RetailAdmin__Password="$admin_password" \
+        timeout --kill-after=5s 90s "$dotnet_bin" vstest "$touch_tests" \
+        "--TestCaseFilter:FullyQualifiedName~$touch_case" "--ResultsDirectory:$work" \
+        '--Logger:trx;LogFileName=touch.trx'; then
+        fail 'headless touch checkout test failed'
+    fi
+    # Some VSTest versions return success when a filter matched no compiled tests.
+    if ! clean_env "$python_bin" - "$work/touch.trx" "$touch_case" <<'PYTHON'
+import sys
+import xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+results = root.findall("{*}Results/{*}UnitTestResult")
+if len(results) != 1 or results[0].get("outcome") != "Passed" or sys.argv[2] not in results[0].get("testName", ""):
+    raise SystemExit("Expected exactly one passing compiled live checkout test")
+PYTHON
+    then
+        fail 'headless checkout did not run exactly one expected case'
+    fi
+    printf 'PASS headless touch checkout: PIN, one fiscal receipt, one stock deduction\n'
+fi
+unset admin_password
 
 # Distinguish readiness from liveness with an outage of this private database.
 pg_stop || fail 'cannot stop the disposable database for the readiness check'

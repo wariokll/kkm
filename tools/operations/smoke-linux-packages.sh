@@ -6,6 +6,8 @@ artifacts="$(cd "${2:?Missing artifacts directory}" && pwd)"
 format=${3:-deb}
 server_smoke=${RETAIL_PACKAGE_SERVER_SMOKE:-0}
 [[ "$server_smoke" == 0 || "$server_smoke" == 1 ]] || { echo 'RETAIL_PACKAGE_SERVER_SMOKE must be 0 or 1' >&2; exit 1; }
+[[ -z ${RETAIL_PACKAGE_TOUCH_TESTS:-} || "$server_smoke" == 1 ]] ||
+    { echo 'Touch checkout requires RETAIL_PACKAGE_SERVER_SMOKE=1' >&2; exit 1; }
 [[ "$version" =~ ^[0-9][0-9a-zA-Z.+~-]*$ ]] || { echo 'Invalid version' >&2; exit 1; }
 [[ "$format" == deb || "$format" == rpm ]] || { echo 'Format must be deb or rpm' >&2; exit 1; }
 tmp="$(mktemp -d)"
@@ -50,8 +52,12 @@ data = json.loads(Path(sys.argv[1]).read_text())
 assert isinstance(data, dict) and "OpenShift" in data and data["OpenShift"] is None, data
 PY
 if [[ "$server_smoke" == 1 ]]; then
+    touch_args=()
+    if [[ -n ${RETAIL_PACKAGE_TOUCH_TESTS:-} ]]; then
+        touch_args+=("$RETAIL_PACKAGE_TOUCH_TESTS")
+    fi
     bash "$(dirname "${BASH_SOURCE[0]}")/smoke-linux-server.sh" \
-        "$root/opt/retail/Retail.Server/Retail.Server"
+        "$root/opt/retail/Retail.Server/Retail.Server" "${touch_args[@]}"
     printf 'PASS %s: packages extracted; server passed HTTP/2 readiness and shutdown; register emulator shift closed\n' "$format"
 else
     printf 'PASS %s: all packages extracted; register emulator started with closed shift\n' "$format"
