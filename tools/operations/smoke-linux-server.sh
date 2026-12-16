@@ -5,7 +5,7 @@ umask 077
 ulimit -c 0
 
 fail() { printf 'Linux server smoke: %s\n' "$*" >&2; exit 1; }
-(( $# >= 1 && $# <= 2 )) || fail 'usage: smoke-linux-server.sh PATH/TO/Retail.Server [TOUCH_TEST_DLL]'
+(( $# >= 1 && $# <= 3 )) || fail 'usage: smoke-linux-server.sh PATH/TO/Retail.Server [TOUCH_TEST_DLL [sale|return]]'
 [[ "$(uname -s)" == Linux ]] || fail 'Linux is required'
 (( EUID != 0 )) || fail 'run as an unprivileged user, not root'
 server=$(realpath -e -- "$1") || fail 'server executable not found'
@@ -40,7 +40,18 @@ curl_version=$(LC_ALL=C "$curl_bin" -q --version) || fail 'cannot read curl capa
 grep -Eq '^Features: .*\bHTTP2\b' <<<"$curl_version" || fail 'curl with HTTP/2 support is required'
 python_bin=$(command -v python3) || fail 'Python 3 is required'
 touch_tests=
-if (( $# == 2 )); then
+if (( $# >= 2 )); then
+    case "${3:-sale}" in
+        sale)
+            touch_case=CompactCashSaleFromPinToSingleFiscalReceiptAndStockMovement
+            touch_evidence='PIN, one fiscal receipt, one stock deduction'
+            ;;
+        return)
+            touch_case=CompactCashReturnRequiresManagerPinAndRestoresSingleStockUnit
+            touch_evidence='separate manager PIN, one fiscal refund, one stock unit restored'
+            ;;
+        *) fail 'touch scenario must be sale or return' ;;
+    esac
     touch_tests=$(realpath -e -- "$2") || fail 'touch test assembly not found'
     [[ -s "$touch_tests" && ${touch_tests##*/} == Retail.Register.Desktop.Tests.dll ]] ||
         fail 'expected Retail.Register.Desktop.Tests.dll built with RegisterPinLive=true'
@@ -228,7 +239,6 @@ printf 'PASS PostgreSQL 17: restricted application role initialized audit, acces
 printf 'PASS HTTP/2: live=200 ready=200\n'
 
 if [[ -n "$touch_tests" ]]; then
-    touch_case=CompactCashSaleFromPinToSingleFiscalReceiptAndStockMovement
     if ! clean_env DOTNET_ROOT="${DOTNET_ROOT:-}" DOTNET_CLI_HOME="$work/home" DOTNET_NOLOGO=1 \
         DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 AVALONIA_TELEMETRY_OPTOUT=1 \
         KKM_PIN_UI_LIVE=disposable-loopback RETAIL_KKT_DRIVER=emulator JournalPort="$serverport" \
@@ -250,7 +260,7 @@ PYTHON
     then
         fail 'headless checkout did not run exactly one expected case'
     fi
-    printf 'PASS headless touch checkout: PIN, one fiscal receipt, one stock deduction\n'
+    printf 'PASS headless touch scenario: %s\n' "$touch_evidence"
 fi
 unset admin_password
 

@@ -107,8 +107,11 @@ jobs:
           bash tools/operations/build-deb.sh "$version" .local/stage-9 .local/package-build
           bash tools/operations/build-rpm.sh "$version" .local/stage-9 .local/package-build
           dotnet build tests/Retail.Register.Desktop.Tests -c Release -p:RegisterPinLive=true -o .local/touch-checkout
-          RETAIL_PACKAGE_TOUCH_TESTS="$PWD/.local/touch-checkout/Retail.Register.Desktop.Tests.dll" \
-            bash tools/operations/smoke-linux-packages.sh "$version" .local/stage-9 deb
+          touch_tests="$PWD/.local/touch-checkout/Retail.Register.Desktop.Tests.dll"
+          for scenario in sale return; do
+            RETAIL_PACKAGE_TOUCH_TESTS="$touch_tests" RETAIL_PACKAGE_TOUCH_SCENARIO="$scenario" \
+              bash tools/operations/smoke-linux-packages.sh "$version" .local/stage-9 deb
+          done
           bash tools/operations/smoke-linux-packages.sh "$version" .local/stage-9 rpm
 
   journal:

@@ -15,7 +15,12 @@ namespace Retail.Register.Desktop.Tests;
 public sealed partial class TouchTests
 {
     [Fact]
-    public Task CompactCashSaleFromPinToSingleFiscalReceiptAndStockMovement() => Run(async (data, input, token) =>
+    public Task CompactCashSaleFromPinToSingleFiscalReceiptAndStockMovement() => RunCompactCashRegister(returnItem: false);
+
+    [Fact]
+    public Task CompactCashReturnRequiresManagerPinAndRestoresSingleStockUnit() => RunCompactCashRegister(returnItem: true);
+
+    private static Task RunCompactCashRegister(bool returnItem) => Run(async (data, input, token) =>
     {
         Assert.Equal("disposable-loopback", Environment.GetEnvironmentVariable("KKM_PIN_UI_LIVE"));
         var port = int.Parse(Environment.GetEnvironmentVariable("JournalPort")!, CultureInfo.InvariantCulture);
@@ -39,7 +44,10 @@ public sealed partial class TouchTests
         const string barcode = "2000000000015";
         const string pin = "08237";
         const long priceKopecks = 725;
-        const long cashKopecks = 1000;
+        var soldQuantity = returnItem ? 2 : 1;
+        var cashKopecks = 1000L * soldQuantity;
+        const string managerAlias = "Тестовый менеджер";
+        const string managerPin = "001457";
         static string NewId() => Guid.CreateVersion7().ToString();
         static AddReferenceRequest Reference(string name) => new() { Id = NewId(), Name = name, SourceSystem = fixture, SourceId = NewId() };
 
@@ -75,11 +83,18 @@ public sealed partial class TouchTests
             var balance = new GetBalanceRequest { WarehouseId = warehouse.Id, ProductId = product.Id };
             Assert.Equal(3000, (await stock.GetBalanceAsync(balance, auth, cancellationToken: token)).QuantityMilli);
 
-            var employee = await accounts.CreateUserAsync(new()
+            async Task<User> MakeEmployee(string role, string employeeAlias, string employeePin)
             {
-                Login = "touch-cashier-fixture", Password = NewId(), Roles = { "cashier" }, SourceSystem = fixture, SourceId = NewId()
-            }, auth, cancellationToken: token);
-            await accounts.SetRegisterPinAsync(new() { UserId = employee.Id, Pin = pin, DisplayName = alias }, auth, cancellationToken: token);
+                var user = await accounts.CreateUserAsync(new()
+                {
+                    Login = $"touch-{role}-fixture", Password = NewId(), Roles = { role }, SourceSystem = fixture, SourceId = NewId()
+                }, auth, cancellationToken: token);
+                await accounts.SetRegisterPinAsync(new() { UserId = user.Id, Pin = employeePin, DisplayName = employeeAlias },
+                    auth, cancellationToken: token);
+                return user;
+            }
+            var employee = await MakeEmployee("cashier", alias, pin);
+            var manager = returnItem ? await MakeEmployee("manager", managerAlias, managerPin) : null;
             var cachePath = Path.Combine(data, "stock-cache.db");
             var terminalId = new StockCache(cachePath).GetRegisterId();
             var provisioning = await accounts.ProvisionRegisterTerminalAsync(new() { RegisterId = terminalId.ToString() }, auth, cancellationToken: token);
@@ -118,12 +133,17 @@ public sealed partial class TouchTests
                 Tap(pad, input, "RegisterNumber.Apply");
                 await WaitFor(() => Find<TextBox>(window, "StockSearch").Text == barcode, token);
                 Assert.Equal(0, basket.ItemCount);
+                if (returnItem)
+                {
+                    // Sell two and return just one; restoring the whole sale must fail the checks below.
+                    await EnterFixtureNumber(window, input, "AddQuantity", "2", token, clear: true);
+                    await WaitFor(() => Find<TextBox>(window, "AddQuantity").Text == "2", token);
+                }
                 Tap(window, input, "AddProduct");
                 await WaitFor(() => basket.ItemCount == 1 && window.FindControl<Button>("TakeCash")!.IsEffectivelyEnabled, token);
-                pad = await OpenNumber(window, input, "CashReceived", token);
-                Digits(pad, input, "10");
-                Tap(pad, input, "RegisterNumber.Apply");
-                await WaitFor(() => Find<TextBox>(window, "CashReceived").Text == "10", token);
+                var cashText = (cashKopecks / 100).ToString(CultureInfo.InvariantCulture);
+                await EnterFixtureNumber(window, input, "CashReceived", cashText, token);
+                await WaitFor(() => Find<TextBox>(window, "CashReceived").Text == cashText, token);
                 // Applying either number is not approval to sell. Cash is accepted only via its own touch target.
                 Assert.Equal(1, basket.ItemCount);
                 Assert.Equal(0L, ReadCashSaleCount(cachePath));
@@ -131,29 +151,33 @@ public sealed partial class TouchTests
                 var status = window.FindControl<TextBlock>("BasketMessage")!;
                 await WaitFor(() => basket.ItemCount == 0 && status.Text?.Contains("Сдача", StringComparison.Ordinal) == true, token);
                 // Wait for the production fiscal queue and server synchronization, not only the UI success message.
-                var paid = await ReadSingleEmulatorSaleAfterAck(data, cachePath, token);
+                var paid = await ReadSingleEmulatorReceiptAfterAck(data, cachePath, originalId: null, token);
                 Assert.Equal(terminalId, paid.RegisterId);
                 Assert.Equal(employee.Id, paid.CashierId);
                 Assert.Equal(warehouse.Id, paid.WarehouseId);
-                Assert.Equal(priceKopecks, paid.TotalKopecks);
+                Assert.Equal(priceKopecks * soldQuantity, paid.TotalKopecks);
                 Assert.Equal(cashKopecks, paid.CashReceivedKopecks);
-                Assert.Equal(cashKopecks - priceKopecks, paid.ChangeKopecks);
+                Assert.Equal(cashKopecks - paid.TotalKopecks, paid.ChangeKopecks);
                 Assert.NotNull(paid.ShiftId);
                 Assert.Null(paid.OriginalReceiptId);
                 var line = Assert.Single(paid.Lines);
                 Assert.Equal(product.Id, line.Product.Id);
-                Assert.Equal(1000, line.QuantityMilli);
+                Assert.Equal(1000L * soldQuantity, line.QuantityMilli);
 
                 var posted = await stock.GetDocumentAsync(new() { DocumentId = paid.Id.ToString() }, auth, cancellationToken: token);
                 Assert.Equal(InventoryDocumentKind.Sale, posted.Kind);
                 Assert.Equal(InventoryDocumentStatus.Posted, posted.Status);
                 var remaining = await stock.GetBalanceAsync(balance, auth, cancellationToken: token);
-                Assert.Equal(2000, remaining.QuantityMilli);
+                Assert.Equal(3000 - line.QuantityMilli, remaining.QuantityMilli);
                 var lot = Assert.Single(remaining.Lots);
                 Assert.Equal(supplyId, lot.ReceiptDocumentId);
-                Assert.Equal(2000, lot.QuantityMilli);
-                await WaitFor(() => window.FindControl<TextBlock>("Message")!.Text?
-                    .StartsWith("Каталог и остатки обновлены", StringComparison.Ordinal) == true, token);
+                Assert.Equal(remaining.QuantityMilli, lot.QuantityMilli);
+                await WaitForCashFixtureRefresh(window, token);
+                if (manager is not null)
+                {
+                    await ExerciseCashReturn(window, input, data, cachePath, paid, lot, balance, stock, auth, manager,
+                        managerAlias, managerPin, priceKopecks, token);
+                }
                 Tap(window, input, "SignOut");
                 await WaitFor(() => pane.IsEffectivelyVisible && picker.IsEffectivelyEnabled && picker.ItemCount == 1, token);
             }
@@ -161,6 +185,140 @@ public sealed partial class TouchTests
         }
         finally { await accounts.LogoutAsync(new(), auth, cancellationToken: token); }
     });
+
+    private static async Task ExerciseCashReturn(StockWindow window, TouchInput input, string data, string cachePath,
+        CashReceipt paid, StockLot lot, GetBalanceRequest balance, Stock.StockClient stock, Metadata auth, User manager,
+        string managerAlias, string managerPin, long unitPrice, CancellationToken token)
+    {
+        var device = new CashFiscalEmulator(Path.Combine(data, "fiscal-emulator.db"));
+        var cashier = new FiscalOperator(Guid.Parse(paid.CashierId), paid.CashierLogin);
+        var shift = paid.ShiftId!.Value;
+
+        async Task AssertNoRefundYet()
+        {
+            Assert.Equal(1, ReadCashSaleCount(cachePath));
+            var observed = await stock.GetBalanceAsync(balance, auth, cancellationToken: token);
+            Assert.Equal(lot.QuantityMilli, observed.QuantityMilli);
+            Assert.Equal(lot, Assert.Single(observed.Lots));
+            var report = await device.ReadXReportAsync(shift, cashier, token);
+            Assert.Equal(1, report.SaleCount);
+            Assert.Equal(0, report.Returns!.Count);
+            Assert.Equal(paid.TotalKopecks, report.Drawer.BalanceKopecks);
+        }
+
+        input.Tap(Find<TabItem>(window, "RegisterOperationsTab"));
+        await WaitFor(() => window.FindControl<Button>("OpenReturnButton")!.IsEffectivelyVisible, token);
+        Tap(window, input, "OpenReturn");
+        var dialog = await CashFixtureDialog<CashReturnWindow>(window, token);
+        Tap(dialog, input, "OpenReturnReceiptPad");
+        var hex = await CashFixtureDialog<Window>(dialog, token);
+        var suffix = paid.Id.ToString("N")[^12..];
+        foreach (var character in suffix.ToUpperInvariant())
+            Tap(hex, input, (char.IsAsciiDigit(character) ? "Pin" : "Hex") + character);
+        Tap(hex, input, "UseReturnReceiptNumber");
+        await WaitFor(() => Find<TextBox>(dialog, "OriginalReturnReceipt").Text == suffix, token);
+        var lines = Find<ListBox>(dialog, "ReturnLines");
+        Assert.Equal(0, lines.ItemCount); // Typing the number must not seek or stage a return.
+        Tap(dialog, input, "FindReturnReceipt");
+        await WaitFor(() => lines.ItemCount == 1, token);
+        Flush();
+        input.Tap(Assert.IsType<ListBoxItem>(lines.ContainerFromIndex(0)));
+        await EnterFixtureNumber(dialog, input, "ReturnQuantity", "1", token);
+        await WaitFor(() => Find<TextBox>(dialog, "ReturnQuantity").Text == "1", token);
+        Assert.False(Find<Button>(dialog, "SaveReturn").IsEffectivelyEnabled);
+        Tap(dialog, input, "SetReturnQuantity");
+        Assert.Contains("7,25 ₽", Find<TextBlock>(dialog, "RefundTotal").Text);
+
+        async Task<ManagerPinWindow> EnterManagerConfirmation()
+        {
+            Tap(dialog, input, "SaveReturn");
+            var confirm = await CashFixtureDialog<Window>(dialog, token);
+            Tap(confirm, input, "ConfirmTouchAction");
+            var pinWindow = await CashFixtureDialog<ManagerPinWindow>(dialog, token);
+            var picker = pinWindow.FindControl<RegisterLoginPane>("ManagerLoginPane")!.FindControl<ComboBox>("EmployeePicker")!;
+            await WaitFor(() => picker.ItemCount == 1 && picker.IsEffectivelyEnabled, token);
+            var choice = Assert.IsType<PinEmployee>(picker.Items[0]);
+            Assert.Equal(manager.Id, choice.Id);
+            Assert.Equal(managerAlias, choice.DisplayName);
+            Assert.NotEqual(paid.CashierId, choice.Id);
+            await SelectLiveEmployee(pinWindow, input, picker, choice, token);
+            Digits(pinWindow, input, managerPin);
+            Assert.Equal(new string('●', managerPin.Length), Find<TextBlock>(pinWindow, "PinReadout").Text);
+            return pinWindow;
+        }
+
+        var approvalDialog = await EnterManagerConfirmation();
+        await AssertNoRefundYet(); // Even with the correct digits on screen there is no implicit authorization.
+        Tap(approvalDialog, input, "CloseManagerPin");
+        var returnStatus = dialog.FindControl<TextBlock>("ReturnMessage")!;
+        await WaitFor(() => dialog.IsEffectivelyEnabled && returnStatus.Text == "Возврат не подтверждён менеджером.", token);
+        await AssertNoRefundYet(); // Cancelling approval leaves the confirmed sale and its stock intact.
+
+        approvalDialog = await EnterManagerConfirmation();
+        Tap(approvalDialog, input, "SignIn");
+        await WaitFor(() => !dialog.IsVisible, token);
+        var refund = await ReadSingleEmulatorReceiptAfterAck(data, cachePath, paid.Id, token);
+        Assert.Equal(paid.Id, refund.OriginalReceiptId);
+        Assert.Equal(paid.RegisterId, refund.RegisterId);
+        Assert.Equal(paid.CashierId, refund.CashierId);
+        Assert.Equal(shift, refund.ShiftId);
+        Assert.Equal(unitPrice, refund.CashTotalKopecks);
+        var returnedLine = Assert.Single(refund.Lines);
+        Assert.Equal(balance.ProductId, returnedLine.Product.Id);
+        Assert.Equal(1000, returnedLine.QuantityMilli);
+        var approval = RegisterReturnApproval.Parser.ParseFrom(Assert.IsType<byte[]>(ReadCashFixtureRow(cachePath,
+            "SELECT approval FROM cash_return_approval WHERE receipt_id = $receipt;", refund.Id)));
+        Assert.Equal(manager.Id, approval.ManagerId);
+        Assert.Equal(paid.CashierId, approval.CashierId);
+        Assert.Equal(refund.Id.ToString(), approval.Receipt.ReceiptId);
+
+        var posted = await stock.GetDocumentAsync(new() { DocumentId = refund.Id.ToString() }, auth, cancellationToken: token);
+        Assert.Equal(InventoryDocumentKind.CustomerReturn, posted.Kind);
+        Assert.Equal(InventoryDocumentStatus.Posted, posted.Status);
+        Assert.Equal(paid.Id.ToString(), posted.ReturnOfDocumentId);
+        var restored = await stock.GetBalanceAsync(balance, auth, cancellationToken: token);
+        Assert.Equal(lot.QuantityMilli + 1000, restored.QuantityMilli);
+        var restoredLot = lot.Clone();
+        restoredLot.QuantityMilli += 1000;
+        Assert.Equal(restoredLot, Assert.Single(restored.Lots));
+        var finalReport = await device.ReadXReportAsync(shift, cashier, token);
+        Assert.Equal(1, finalReport.SaleCount);
+        Assert.Equal(1, finalReport.Returns!.Count);
+        Assert.Equal(unitPrice, finalReport.Returns.TotalKopecks);
+        Assert.Equal(paid.TotalKopecks - unitPrice, finalReport.Drawer.BalanceKopecks);
+
+        var payout = window.FindControl<Button>("ConfirmRefundButton")!;
+        await WaitFor(() => payout.IsEffectivelyVisible && payout.IsEffectivelyEnabled, token);
+        const string payoutQuery = "SELECT refund_paid_at FROM cash_sale WHERE receipt_id = $receipt;";
+        Assert.Equal(DBNull.Value, ReadCashFixtureRow(cachePath, payoutQuery, refund.Id));
+        Tap(window, input, "ConfirmRefund");
+        var confirmPayout = await CashFixtureDialog<Window>(window, token);
+        Assert.Equal(DBNull.Value, ReadCashFixtureRow(cachePath, payoutQuery, refund.Id));
+        Tap(confirmPayout, input, "ConfirmTouchAction");
+        await WaitFor(() => !payout.IsVisible, token);
+        Assert.False(string.IsNullOrWhiteSpace(Assert.IsType<string>(ReadCashFixtureRow(cachePath, payoutQuery, refund.Id))));
+        Assert.Equal(2, ReadCashSaleCount(cachePath));
+        await WaitForCashFixtureRefresh(window, token);
+    }
+
+    private static async Task<T> CashFixtureDialog<T>(Window owner, CancellationToken token) where T : Window
+    {
+        await WaitFor(() => owner.OwnedWindows.OfType<T>().Any(child => child.IsVisible), token);
+        return Assert.Single(owner.OwnedWindows.OfType<T>(), child => child.IsVisible);
+    }
+
+    private static async Task EnterFixtureNumber(Window owner, TouchInput input, string field, string digits,
+        CancellationToken token, bool clear = false)
+    {
+        var pad = await OpenNumber(owner, input, field, token);
+        if (clear) Tap(pad, input, "PinClear");
+        Digits(pad, input, digits);
+        Tap(pad, input, "RegisterNumber.Apply");
+    }
+
+    private static Task WaitForCashFixtureRefresh(Window window, CancellationToken token) =>
+        WaitFor(() => window.FindControl<TextBlock>("Message")!.Text?
+            .StartsWith("Каталог и остатки обновлены", StringComparison.Ordinal) == true, token);
 
     private static SqliteConnection OpenCashFixture(string path)
     {
@@ -180,21 +338,27 @@ public sealed partial class TouchTests
         return (long)command.ExecuteScalar()!;
     }
 
-    private static async Task<CashReceipt> ReadSingleEmulatorSaleAfterAck(string data, string cachePath, CancellationToken token)
+    private static object? ReadCashFixtureRow(string path, string sql, Guid? receiptId)
+    {
+        using var connection = OpenCashFixture(path);
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.Parameters.AddWithValue("$receipt", (object?)receiptId?.ToString() ?? DBNull.Value);
+        return command.ExecuteScalar();
+    }
+
+    private static async Task<CashReceipt> ReadSingleEmulatorReceiptAfterAck(string data, string cachePath,
+        Guid? originalId, CancellationToken token)
     {
         object? id = null;
-        await WaitFor(() =>
-        {
-            using var cache = OpenCashFixture(cachePath);
-            using var command = cache.CreateCommand();
-            command.CommandText = "SELECT receipt_id FROM cash_sale WHERE journal_sequence IS NOT NULL;";
-            id = command.ExecuteScalar();
-            return id is string;
-        }, token);
-        Assert.Equal(1, ReadCashSaleCount(cachePath));
+        await WaitFor(() => (id = ReadCashFixtureRow(cachePath, """
+            SELECT receipt_id FROM cash_sale WHERE journal_sequence IS NOT NULL AND return_of IS $receipt;
+            """, originalId)) is string, token);
+        Assert.Equal(originalId is null ? 1 : 2, ReadCashSaleCount(cachePath));
         using var fiscal = OpenCashFixture(Path.Combine(data, "fiscal-emulator.db"));
         using var query = fiscal.CreateCommand();
-        query.CommandText = "SELECT receipt_id, document_number, payload FROM fiscal_emulator_sale;";
+        query.CommandText = "SELECT receipt_id, document_number, payload FROM fiscal_emulator_sale WHERE return_of IS $original;";
+        query.Parameters.AddWithValue("$original", (object?)originalId?.ToString() ?? DBNull.Value);
         using var reader = query.ExecuteReader();
         Assert.True(reader.Read());
         Assert.Equal(id, reader.GetString(0));
@@ -202,7 +366,7 @@ public sealed partial class TouchTests
         var receipt = JsonSerializer.Deserialize<CashReceipt>(reader.GetFieldValue<byte[]>(2));
         Assert.NotNull(receipt);
         Assert.Equal(id, receipt.Id.ToString());
-        Assert.False(reader.Read(), "The fiscal emulator issued more than one sale receipt.");
+        Assert.False(reader.Read(), "The fiscal emulator issued more than one matching document.");
         return receipt;
     }
 }
