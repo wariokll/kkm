@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Retail.Inventory.V1;
@@ -6,6 +7,21 @@ namespace Retail.Register.Desktop;
 
 public partial class StockWindow
 {
+    private void OnRegisterViewportChanged(object? sender, SizeChangedEventArgs args)
+    {
+        if (RegisterRoot is null) return;
+        var compact = args.NewSize.Height < 500;
+        RegisterRoot.Margin = new Thickness(compact ? 4 : 10);
+        RegisterRoot.RowSpacing = compact ? 2 : 4;
+        StockPanel.RowSpacing = compact ? 2 : 5;
+        RegisterTopbar.Padding = new Thickness(10, compact ? 1 : 4);
+        RegisterCheckoutGrid.RowSpacing = compact ? 3 : 6;
+        CatalogCard.Padding = BasketCard.Padding = new Thickness(compact ? 3 : 8);
+        CatalogLayout.RowSpacing = BasketLayout.RowSpacing = compact ? 2 : 5;
+        CatalogModeHint.IsVisible = BasketHeading.IsVisible = !compact;
+        RegisterBottomStatus.MaxHeight = compact ? 26 : 52;
+    }
+
     private void OnRegisterTabChanged(object? sender, SelectionChangedEventArgs args)
     {
         if (ReferenceEquals(sender, args.Source) && _session is not null

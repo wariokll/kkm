@@ -3,7 +3,7 @@
         xmlns:local="using:Retail.Register.Desktop"
         x:Class="Retail.Register.Desktop.StockWindow"
         Title="Торговый учёт · Касса" Width="1180" Height="740" MinWidth="640" MinHeight="430"
-        WindowStartupLocation="CenterScreen" Background="#EDF3F7" Foreground="#14283C">
+        WindowStartupLocation="CenterScreen" Background="#EDF3F7" Foreground="#14283C" SizeChanged="OnRegisterViewportChanged">
   <Window.Styles>
     <Style Selector="Border.paper">
       <Setter Property="Background" Value="#FFFFFF"/>
@@ -37,10 +37,10 @@
     </Style>
   </Window.Styles>
 
-  <Grid RowDefinitions="*,Auto" Margin="10" RowSpacing="4">
+  <Grid x:Name="RegisterRoot" RowDefinitions="*,Auto" Margin="10" RowSpacing="4">
     <local:RegisterLoginPane Grid.Row="0" x:Name="SignInPanel" SignInRequested="OnSignInRequested" />
     <Grid Grid.Row="0" x:Name="StockPanel" RowDefinitions="Auto,*,Auto" RowSpacing="5" IsVisible="False">
-      <Border Classes="paper" Padding="12,4" AutomationProperties.AutomationId="RegisterTopbar">
+      <Border x:Name="RegisterTopbar" Classes="paper" Padding="12,4" AutomationProperties.AutomationId="RegisterTopbar">
         <Grid ColumnDefinitions="0.95*,1.15*,1.05*,Auto,Auto,Auto" ColumnSpacing="6">
           <StackPanel VerticalAlignment="Center" Spacing="1">
             <TextBlock Text="Касса" FontSize="23" FontWeight="SemiBold" />
@@ -65,10 +65,10 @@
 
       <TabControl Grid.Row="1" x:Name="RegisterTabs" AutomationProperties.AutomationId="RegisterTabs" SelectionChanged="OnRegisterTabChanged">
         <TabItem x:Name="RegisterCheckoutTab" Header="Продажа" AutomationProperties.AutomationId="RegisterCheckoutTab">
-          <Grid RowDefinitions="*,Auto" RowSpacing="6" Margin="0,3,0,0" AutomationProperties.AutomationId="RegisterCheckout">
+          <Grid x:Name="RegisterCheckoutGrid" RowDefinitions="*,Auto" RowSpacing="6" Margin="0,3,0,0" AutomationProperties.AutomationId="RegisterCheckout">
             <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-              <Border Classes="paper" Padding="8">
-                <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="5">
+              <Border x:Name="CatalogCard" Classes="paper" Padding="8">
+                <Grid x:Name="CatalogLayout" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="5">
                   <TextBlock x:Name="CatalogModeHint" Text="ТОВАРЫ · КОД ИЛИ ВЫБОР" Classes="eyebrow" TextTrimming="CharacterEllipsis"/>
                   <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5">
                     <TextBox x:Name="Search" PlaceholderText="Сканируйте штрихкод"
@@ -106,9 +106,9 @@
                 </Grid>
               </Border>
 
-              <Border Grid.Column="1" Classes="paper" Padding="8">
-                <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="5">
-                  <TextBlock Text="{Binding ItemCount, ElementName=BasketResults, StringFormat='ЧЕК  ·  ПОЗИЦИЙ: {0}'}" Classes="eyebrow"/>
+              <Border x:Name="BasketCard" Grid.Column="1" Classes="paper" Padding="8">
+                <Grid x:Name="BasketLayout" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="5">
+                  <TextBlock x:Name="BasketHeading" Text="{Binding ItemCount, ElementName=BasketResults, StringFormat='ЧЕК  ·  ПОЗИЦИЙ: {0}'}" Classes="eyebrow"/>
                   <Grid Grid.Row="1">
                   <ListBox x:Name="BasketResults" AutomationProperties.Name="Позиции чека" AutomationProperties.AutomationId="BasketResults"
                            SelectionChanged="OnBasketSelectionChanged">
@@ -250,7 +250,7 @@
         </TabItem>
       </TabControl>
 
-      <ScrollViewer Grid.Row="2" MaxHeight="52" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <ScrollViewer x:Name="RegisterBottomStatus" Grid.Row="2" MaxHeight="52" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Spacing="1">
           <TextBlock x:Name="BasketMessage" TextWrapping="Wrap" AutomationProperties.AutomationId="BasketMessage" AutomationProperties.LiveSetting="Polite"/>
           <TextBlock x:Name="CashQueueMessage" TextWrapping="Wrap" Classes="detail" AutomationProperties.AutomationId="CashQueueMessage" AutomationProperties.LiveSetting="Polite"/>

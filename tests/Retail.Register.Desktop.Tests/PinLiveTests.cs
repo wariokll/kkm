@@ -72,8 +72,7 @@ public sealed partial class TouchTests
             var choice = Assert.IsType<PinEmployee>(picker.Items[0]);
             Assert.Equal(cashierAlias, choice.DisplayName);
             Assert.Equal(cashier.Id, choice.Id);
-            input.Tap(picker);
-            input.Tap(ComboOption(window, choice));
+            await SelectLiveEmployee(window, input, picker, choice, token);
             Digits(window, input, cashierPin);
             Assert.True(pane.IsVisible);
             Assert.Equal(new string('●', cashierPin.Length), Find<TextBlock>(window, "PinReadout").Text);
@@ -99,8 +98,7 @@ public sealed partial class TouchTests
             var managerChoice = Assert.IsType<PinEmployee>(managerPicker.Items[0]);
             Assert.Equal(manager.Id, managerChoice.Id);
             Assert.Equal(managerAlias, managerChoice.DisplayName);
-            input.Tap(managerPicker);
-            input.Tap(ComboOption(approval, managerChoice));
+            await SelectLiveEmployee(approval, input, managerPicker, managerChoice, token);
             Digits(approval, input, managerPin);
             Assert.False(approved.IsCompleted);
             Tap(approval, input, "SignIn");
@@ -125,6 +123,32 @@ public sealed partial class TouchTests
             await accounts.LogoutAsync(new(), auth, cancellationToken: token);
         }
     });
+
+    private static ComboBoxItem? LiveOption(Window window, ComboBox picker, PinEmployee employee)
+    {
+        Flush();
+        return picker.ContainerFromItem(employee) is ComboBoxItem { IsEffectivelyVisible: true } item ? item :
+            window.GetVisualDescendants().OfType<ComboBoxItem>().SingleOrDefault(option => option.IsEffectivelyVisible
+                && (Equals(option.Content, employee) || Equals(option.DataContext, employee)));
+    }
+
+    private static async Task SelectLiveEmployee(Window window, TouchInput input, ComboBox picker, PinEmployee employee,
+        CancellationToken token)
+    {
+        input.Tap(picker);
+        using var rendered = CancellationTokenSource.CreateLinkedTokenSource(token);
+        rendered.CancelAfter(TimeSpan.FromSeconds(10));
+        ComboBoxItem? option = null;
+        while (!picker.IsDropDownOpen || (option = LiveOption(window, picker, employee)) is null)
+        {
+            Flush();
+            if (rendered.IsCancellationRequested)
+                throw new InvalidOperationException($"Employee menu did not render (open: {picker.IsDropDownOpen}, active: {window.IsActive}).");
+            await Task.Delay(20, token);
+        }
+        input.Tap(option);
+        Assert.Equal(employee, picker.SelectedItem);
+    }
 
     private sealed class FixtureSettings : IDisposable
     {
