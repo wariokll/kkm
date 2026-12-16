@@ -35,7 +35,12 @@ public sealed partial class RegisterLoginPane : UserControl
 
     internal void UseForManager()
     {
+        LoginBanner.IsVisible = false;
+        LoginShell.Classes.Remove("registerShell");
+        LoginComposition.ColumnDefinitions = new ColumnDefinitions("*");
+        Grid.SetColumn(LoginForm, 0);
         PaneTitle.Text = "Подтверждение менеджера";
+        LoginHelp.Text = "Выберите менеджера и введите его PIN.";
         SignIn.Content = "Подтвердить PIN";
         EmployeePicker.PlaceholderText = "Выберите менеджера";
     }

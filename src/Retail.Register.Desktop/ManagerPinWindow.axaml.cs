@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Grpc.Core;
@@ -15,6 +16,28 @@ public sealed partial class ManagerPinWindow : Window
     {
         InitializeComponent();
         ManagerLoginPane.UseForManager();
+        // Keep the existing selection, buffer and submit handler. Only their visual
+        // placement changes so every digit and both exit paths fit a short screen.
+        var form = ManagerLoginPane.FindControl<StackPanel>("LoginForm")!;
+        var pad = ManagerLoginPane.FindControl<PinPad>("Pad")!;
+        var submit = ManagerLoginPane.FindControl<Button>("SignIn")!;
+        form.Margin = new Thickness(0);
+        ManagerLoginPane.FindControl<TextBlock>("PaneTitle")!.Text = "Менеджер";
+        // Keep the employee's name readable at the minimum dialog width.
+        if (ManagerLoginPane.FindControl<ComboBox>("EmployeePicker")?.Parent is Grid pickerRow
+            && pickerRow.Children.OfType<Button>().SingleOrDefault() is { } reload)
+        {
+            pickerRow.ColumnDefinitions = new ColumnDefinitions("*");
+            pickerRow.RowDefinitions = new RowDefinitions("Auto,Auto");
+            pickerRow.RowSpacing = 6;
+            Grid.SetColumn(reload, 0);
+            Grid.SetRow(reload, 1);
+            reload.Content = "Обновить";
+        }
+        form.Children.Remove(pad);
+        form.Children.Remove(submit);
+        ManagerKeypadHost.Content = pad;
+        ManagerSubmitHost.Content = submit;
         Opened += async (_, _) => await LoadAsync();
         Closed += (_, _) =>
         {
@@ -106,6 +129,6 @@ public sealed partial class ManagerPinWindow : Window
     private void SetBusy(bool busy)
     {
         _busy = busy;
-        ManagerLoginPane.IsEnabled = !busy;
+        ManagerLoginPane.IsEnabled = ManagerKeypadHost.IsEnabled = ManagerSubmitHost.IsEnabled = !busy;
     }
 }

@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Themes.Fluent;
 using System.Text.Json;
 
 namespace Retail.Register.Desktop;
@@ -35,7 +34,7 @@ public sealed class RegisterApplication : Application
 {
     public override void Initialize()
     {
-        Styles.Add(new FluentTheme());
+        Styles.Add(TouchStyles.CreateTheme());
         TouchStyles.AddTo(Styles);
         RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Light;
         RegisterNumberEntry.Install();

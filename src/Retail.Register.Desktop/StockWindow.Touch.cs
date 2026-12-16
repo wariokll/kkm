@@ -7,19 +7,87 @@ namespace Retail.Register.Desktop;
 
 public partial class StockWindow
 {
+    private bool _compactPayment;
+
     private void OnRegisterViewportChanged(object? sender, SizeChangedEventArgs args)
     {
-        if (RegisterRoot is null) return;
-        var compact = args.NewSize.Height < 500;
-        RegisterRoot.Margin = new Thickness(compact ? 4 : 10);
+        if (RegisterRoot is null || PaymentBar is null) return;
+        var compact = args.NewSize.Height < 560 || args.NewSize.Width < 790;
+        Search.PlaceholderText = compact ? "Штрихкод" : "Сканируйте или введите штрихкод";
+        RegisterRoot.Margin = new Thickness(compact ? 4 : 16);
         RegisterRoot.RowSpacing = compact ? 2 : 4;
-        StockPanel.RowSpacing = compact ? 2 : 5;
-        RegisterTopbar.Padding = new Thickness(10, compact ? 1 : 4);
-        RegisterCheckoutGrid.RowSpacing = compact ? 3 : 6;
-        CatalogCard.Padding = BasketCard.Padding = new Thickness(compact ? 3 : 8);
-        CatalogLayout.RowSpacing = BasketLayout.RowSpacing = compact ? 2 : 5;
+        StockPanel.RowSpacing = 0;
+        RegisterTopbar.Padding = new Thickness(compact ? 8 : 16, compact ? 2 : 8);
+        CatalogCard.Padding = BasketCard.Padding = new Thickness(compact ? 6 : 16, compact ? 3 : 12);
+        CatalogLayout.RowSpacing = BasketLayout.RowSpacing = compact ? 3 : 8;
         CatalogModeHint.IsVisible = BasketHeading.IsVisible = !compact;
-        RegisterBottomStatus.MaxHeight = compact ? 26 : 52;
+        RegisterBottomStatus.MaxHeight = compact ? 30 : 52;
+        PaymentAmount.ColumnDefinitions = new ColumnDefinitions(compact ? "*" : "Auto,*");
+        Grid.SetRow(PaymentTitle, 0);
+        Grid.SetRow(BasketTotal, compact ? 1 : 0);
+        Grid.SetColumn(BasketTotal, compact ? 0 : 1);
+        PaymentAmount.RowDefinitions = new RowDefinitions(compact ? "Auto,Auto" : "Auto");
+        BasketTotal.FontSize = compact ? 22 : 28;
+        BasketTotal.HorizontalAlignment = compact ? Avalonia.Layout.HorizontalAlignment.Left : Avalonia.Layout.HorizontalAlignment.Right;
+        TakeCash.FontSize = TakeCard.FontSize = compact ? 13 : 15;
+        TakeCash.Padding = TakeCard.Padding = compact ? new Thickness(4) : new Thickness(11, 6);
+        foreach (var button in new[] { BonusCardButton, HoldBasketButton, HeldBasketsButton, ClearBasket })
+        {
+            button.FontSize = compact ? 12 : 13;
+            button.Padding = compact ? new Thickness(2, 4) : new Thickness(6, 4);
+        }
+        CashReceived.Padding = BonusPayment.Padding = compact ? new Thickness(6, 6) : new Thickness(10, 6);
+        if (_compactPayment == compact) return;
+        _compactPayment = compact;
+
+        // A short display keeps the two scrolling item lists and an attached full-width footer.
+        if (compact)
+        {
+            BasketLayout.Children.Remove(PaymentBar);
+            Grid.SetRow(PaymentBar, 0);
+            CompactPaymentHost.Children.Add(PaymentBar);
+        }
+        else
+        {
+            CompactPaymentHost.Children.Remove(PaymentBar);
+            Grid.SetRow(PaymentBar, 4);
+            BasketLayout.Children.Add(PaymentBar);
+        }
+        CompactPaymentHost.IsVisible = compact;
+        PaymentBar.Padding = compact ? new Thickness(8, 4) : new Thickness(0, 9, 0, 0);
+        PaymentLayout.ColumnDefinitions = new ColumnDefinitions(compact ? "0.85*,2.05*,1.5*" : "*");
+        PaymentInputs.ColumnDefinitions = new ColumnDefinitions(compact ? "*,0,Auto" : "*,Auto");
+        Grid.SetColumn(UseExactCashButton, compact ? 2 : 1);
+        Grid.SetColumn(BonusPayment, compact ? 1 : 0);
+        Grid.SetRow(BonusPayment, compact ? 0 : 1);
+        Grid.SetColumnSpan(BonusPayment, compact ? 1 : 2);
+        // Share the unused third track with the cash input when no loyalty payment applies.
+        UpdateCompactCashFields();
+        BonusPayment.PropertyChanged -= OnBonusPaymentVisibilityChanged;
+        BonusPayment.PropertyChanged += OnBonusPaymentVisibilityChanged;
+        PaymentLayout.ColumnSpacing = compact ? 6 : 0;
+        PaymentLayout.RowSpacing = compact ? 2 : 6;
+        Grid.SetColumnSpan(PaymentWarning, compact ? 3 : 1);
+        Grid.SetColumnSpan(BasketDetail, compact ? 3 : 1);
+        Grid.SetColumn(PaymentInputs, compact ? 1 : 0);
+        Grid.SetRow(PaymentInputs, compact ? 1 : 3);
+        Grid.SetColumn(PaymentActions, compact ? 2 : 0);
+        Grid.SetRow(PaymentActions, compact ? 1 : 4);
+    }
+
+    private void OnBonusPaymentVisibilityChanged(object? sender, AvaloniaPropertyChangedEventArgs args)
+    {
+        if (args.Property == IsVisibleProperty) UpdateCompactCashFields();
+    }
+
+    private void UpdateCompactCashFields()
+    {
+        var bonusOnSameRow = _compactPayment && BonusPayment.IsVisible;
+        if (_compactPayment)
+            PaymentInputs.ColumnDefinitions[1].Width = bonusOnSameRow ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        UseExactCashButton.Content = bonusOnSameRow ? "=" : "Без сдачи";
+        CashReceived.PlaceholderText = bonusOnSameRow ? "Внесено" : "Получено, ₽";
+        BonusPayment.PlaceholderText = bonusOnSameRow ? "Бонусы" : "Бонусами";
     }
 
     private void OnRegisterTabChanged(object? sender, SelectionChangedEventArgs args)
@@ -57,7 +125,7 @@ public partial class StockWindow
         var egais = EgaisMode.IsChecked == true;
         EgaisMarkInput.IsVisible = ApplyEgaisMarkButton.IsVisible = egais;
         Search.IsVisible = RegisterClearSearch.IsVisible = !egais;
-        CatalogModeHint.Text = egais ? "ЕГАИС · СКАНИРУЙТЕ МАРКУ" : "ТОВАРЫ · КОД ИЛИ ВЫБОР";
+        CatalogModeHint.Text = egais ? "Акцизная марка" : "Товары";
         AddProductButton.IsEnabled = OpenRegisterCatalog.IsEnabled = !egais && CanEditBasket;
     }
 

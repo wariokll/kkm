@@ -39,8 +39,9 @@ internal static class RegisterNumberEntry
         var id = AutomationProperties.GetAutomationId(box);
         var button = new Button
         {
-            Content = "Ввести",
-            MinWidth = 66,
+            Content = "123",
+            Classes = { "numberKey" },
+            MinWidth = TouchStyles.TargetSize,
             MinHeight = TouchStyles.TargetSize,
             Padding = new Thickness(6, 0),
             Focusable = false,
@@ -86,8 +87,7 @@ internal static class RegisterNumberEntry
         var dialog = new Window
         {
             Title = field.Title, Width = 400, MinWidth = 320, Height = 455, MinHeight = 340,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = new SolidColorBrush(Color.Parse("#F0F5F8"))
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         AutomationProperties.SetAutomationId(dialog, "RegisterNumber");
         var pad = new PinPad { IsMasked = false, DecimalSeparator = field.Decimal ? "," : null };
@@ -98,8 +98,8 @@ internal static class RegisterNumberEntry
             Spacing = 3,
             Children =
             {
-                new TextBlock { Text = field.Title, FontSize = 23, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
-                new TextBlock { Text = "Значение изменится только после подтверждения.", TextWrapping = TextWrapping.Wrap }
+                new TextBlock { Text = field.Title, Classes = { "screenTitle" }, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = "Значение изменится только после подтверждения.", Classes = { "detail" }, TextWrapping = TextWrapping.Wrap }
             }
         };
         var buttons = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 10 };
@@ -135,7 +135,7 @@ internal static class RegisterNumberEntry
         rows.Children.Add(header);
         rows.Children.Add(keypad);
         rows.Children.Add(buttons);
-        dialog.Content = rows;
+        dialog.Content = new Border { Margin = new Thickness(8), Classes = { "registerShell" }, Child = rows };
         return dialog;
     }
 

@@ -1,54 +1,71 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:converters="using:Avalonia.Data.Converters"
         x:Class="Retail.Register.Desktop.CashReturnWindow" Title="Возврат по чеку"
-        Width="740" Height="570" MinWidth="500" MinHeight="420" WindowStartupLocation="CenterOwner">
-  <Grid RowDefinitions="Auto,*,Auto" Margin="14" RowSpacing="8">
-    <TextBlock Text="Возврат по чеку" FontSize="23" FontWeight="SemiBold" />
-    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-      <StackPanel Spacing="8" Margin="0,0,6,0">
-        <Grid x:Name="FindReceiptPanel" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-          <TextBox x:Name="OriginalReceipt" PlaceholderText="UUID чека или последние 12 знаков"
-                   KeyDown="OnOriginalReceiptKeyDown" AutomationProperties.Name="Номер исходного чека" AutomationProperties.AutomationId="OriginalReturnReceipt" />
-          <Button Grid.Column="1" Content="Ввести номер" Click="OnOpenReceiptPad" AutomationProperties.AutomationId="OpenReturnReceiptPad"/>
-          <Button Grid.Column="2" Content="Найти чек" Click="OnFindReceipt" AutomationProperties.AutomationId="FindReturnReceipt" />
-        </Grid>
-        <ListBox x:Name="ReturnLines" Height="176" SelectionChanged="OnReturnLineChanged"
-                 AutomationProperties.Name="Товары исходного чека" AutomationProperties.AutomationId="ReturnLines">
-          <ListBox.ItemTemplate>
-            <DataTemplate>
-              <TextBlock Text="{ReflectionBinding Text}" TextWrapping="Wrap" />
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
-        <Grid x:Name="ReturnQuantityPanel" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-          <TextBox x:Name="ReturnQuantity" IsEnabled="False" PlaceholderText="Количество выбранного товара"
-                   AutomationProperties.Name="Количество к возврату" AutomationProperties.AutomationId="ReturnQuantity" />
-          <Button x:Name="SetReturnQuantity" Grid.Column="1" IsEnabled="False" Content="Задать"
-                  Click="OnSetQuantity" AutomationProperties.AutomationId="SetReturnQuantity" />
-          <Button x:Name="SetReturnAll" Grid.Column="2" IsEnabled="False" Content="Весь остаток"
-                  Click="OnSetAll" AutomationProperties.AutomationId="SetReturnAll" />
-        </Grid>
-        <Grid x:Name="ReturnMarksPanel" ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="False">
-          <TextBox x:Name="ReturnMark" PlaceholderText="Отсканируйте код из исходного чека" KeyDown="OnReturnMarkKeyDown"
-                   AutomationProperties.Name="Код маркировки или акцизная марка" AutomationProperties.AutomationId="ReturnEgaisMark" />
-          <Button Grid.Column="1" Content="Добавить код" Click="OnAddReturnMark" AutomationProperties.AutomationId="AddReturnMark" />
-        </Grid>
-        <Button x:Name="RemoveReturnSelection" Content="Убрать позицию" Click="OnRemoveReturnSelection"
-                IsEnabled="False" AutomationProperties.AutomationId="RemoveReturnSelection"/>
-        <TextBlock x:Name="ManagerPanel" Text="Для оформления возврата понадобится PIN другого сотрудника с ролью менеджера."
-                   TextWrapping="Wrap" AutomationProperties.AutomationId="ReturnManagerHint"/>
-        <ScrollViewer MaxHeight="110" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-          <TextBlock x:Name="ReturnMessage" TextWrapping="Wrap" AutomationProperties.AutomationId="ReturnMessage"/>
-        </ScrollViewer>
+        Width="740" Height="570" MinWidth="500" MinHeight="420" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource RegisterCanvas}" Foreground="{DynamicResource RegisterText}">
+  <Border Classes="registerShell" Margin="12" Background="{DynamicResource RegisterSurface}">
+    <Grid RowDefinitions="Auto,*,Auto">
+      <StackPanel Margin="16,14,16,10" Spacing="3">
+        <TextBlock Text="Возврат по чеку" Classes="screenTitle"/>
+        <TextBlock Text="Найдите исходный чек и выберите товары для возврата."
+                   Foreground="{DynamicResource RegisterMuted}" TextWrapping="Wrap"/>
       </StackPanel>
-    </ScrollViewer>
-    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-      <TextBlock x:Name="RefundTotal" Text="К возврату 0,00 ₽" FontWeight="SemiBold" VerticalAlignment="Center"
-                 TextWrapping="Wrap" AutomationProperties.AutomationId="RefundTotal"/>
-      <Button Grid.Column="1" Content="Закрыть" Click="OnCloseReturn" IsCancel="True"
-              AutomationProperties.AutomationId="CloseReturn"/>
-      <Button x:Name="SaveReturn" Grid.Column="2" Content="Подтвердить и оформить" Click="OnSaveReturn"
-              IsEnabled="False" AutomationProperties.AutomationId="SaveReturn"/>
+
+      <ScrollViewer Grid.Row="1" Margin="16,0,10,0"
+                    VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Spacing="8" Margin="0,0,6,6">
+          <Grid x:Name="FindReceiptPanel" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <TextBox x:Name="OriginalReceipt" PlaceholderText="UUID чека или последние 12 знаков"
+                     KeyDown="OnOriginalReceiptKeyDown" AutomationProperties.Name="Номер исходного чека" AutomationProperties.AutomationId="OriginalReturnReceipt"/>
+            <Button Grid.Column="1" Content="Ввести номер" Click="OnOpenReceiptPad" AutomationProperties.AutomationId="OpenReturnReceiptPad"/>
+            <Button Grid.Column="2" Content="Найти чек" Click="OnFindReceipt" AutomationProperties.AutomationId="FindReturnReceipt"/>
+          </Grid>
+          <TextBlock Text="Позиции чека" Classes="sectionTitle" Margin="0,2,0,0"/>
+          <ListBox x:Name="ReturnLines" MinHeight="88" MaxHeight="140" Classes="registerRows" SelectionChanged="OnReturnLineChanged"
+                   AutomationProperties.Name="Товары исходного чека" AutomationProperties.AutomationId="ReturnLines">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{ReflectionBinding Text}" TextWrapping="Wrap"/>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <Grid x:Name="ReturnQuantityPanel" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <TextBox x:Name="ReturnQuantity" IsEnabled="False" PlaceholderText="Количество"
+                     AutomationProperties.Name="Количество к возврату" AutomationProperties.AutomationId="ReturnQuantity"/>
+            <Button x:Name="SetReturnQuantity" Grid.Column="1" IsEnabled="False" Content="Задать"
+                    Click="OnSetQuantity" AutomationProperties.AutomationId="SetReturnQuantity"/>
+            <Button x:Name="SetReturnAll" Grid.Column="2" IsEnabled="False" Content="Весь остаток"
+                    Click="OnSetAll" AutomationProperties.AutomationId="SetReturnAll"/>
+          </Grid>
+          <Grid x:Name="ReturnMarksPanel" ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="False">
+            <TextBox x:Name="ReturnMark" PlaceholderText="Отсканируйте код из исходного чека" KeyDown="OnReturnMarkKeyDown"
+                     AutomationProperties.Name="Код маркировки или акцизная марка" AutomationProperties.AutomationId="ReturnEgaisMark"/>
+            <Button Grid.Column="1" Content="Добавить код" Click="OnAddReturnMark" AutomationProperties.AutomationId="AddReturnMark"/>
+          </Grid>
+          <Button x:Name="RemoveReturnSelection" Content="Убрать позицию" Click="OnRemoveReturnSelection"
+                  IsEnabled="False" AutomationProperties.AutomationId="RemoveReturnSelection"/>
+          <TextBlock x:Name="ManagerPanel" Text="Для оформления нужен PIN другого сотрудника с ролью менеджера."
+                     Foreground="{DynamicResource RegisterMuted}" TextWrapping="Wrap" AutomationProperties.AutomationId="ReturnManagerHint"/>
+        </StackPanel>
+      </ScrollViewer>
+
+      <Border Grid.Row="2" BorderBrush="{DynamicResource RegisterLine}" BorderThickness="0,1,0,0" Padding="16,10,16,12">
+        <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+          <ScrollViewer Grid.ColumnSpan="3" Margin="0,0,0,8" MaxHeight="62"
+                        VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                        IsVisible="{Binding Text, ElementName=ReturnMessage, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}">
+            <TextBlock x:Name="ReturnMessage" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                       AutomationProperties.AutomationId="ReturnMessage"/>
+          </ScrollViewer>
+          <TextBlock x:Name="RefundTotal" Grid.Row="1" Text="К возврату 0,00 ₽" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"
+                     TextWrapping="Wrap" AutomationProperties.AutomationId="RefundTotal"/>
+          <Button Grid.Row="1" Grid.Column="1" Content="Закрыть" Click="OnCloseReturn" IsCancel="True"
+                  AutomationProperties.AutomationId="CloseReturn"/>
+          <Button x:Name="SaveReturn" Grid.Row="1" Grid.Column="2" Classes="primary" Content="Оформить возврат" Click="OnSaveReturn"
+                  IsEnabled="False" AutomationProperties.AutomationId="SaveReturn"/>
+        </Grid>
+      </Border>
     </Grid>
-  </Grid>
+  </Border>
 </Window>

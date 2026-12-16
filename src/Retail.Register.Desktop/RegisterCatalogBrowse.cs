@@ -37,7 +37,6 @@ internal sealed class RegisterCatalogBrowse : Window
         Height = 470;
         MinHeight = 365;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = new SolidColorBrush(Color.Parse("#EDF3F7"));
         AutomationProperties.SetAutomationId(this, "RegisterCatalog");
 
         status = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
@@ -45,13 +44,14 @@ internal sealed class RegisterCatalogBrowse : Window
         var menu = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 6 };
         menu.Children.Add(new TextBlock
         {
-            Text = "Каталог товаров", FontSize = 22, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center
+            Text = "Каталог товаров", Classes = { "screenTitle" }, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
         });
         Put(menu, Action("Все товары", "All", () => { recent = false; page = 0; Reload(); }), 1);
         Put(menu, Action("Недавние", "Recent", () => { recent = true; page = 0; Reload(); }), 2);
 
         rows = new ListBox
         {
+            Classes = { "registerRows" },
             ItemTemplate = new FuncDataTemplate<ProductRow>((row, _) => new TextBlock
             {
                 Text = row?.ToString(), TextWrapping = TextWrapping.Wrap, MaxLines = 3
@@ -79,7 +79,7 @@ internal sealed class RegisterCatalogBrowse : Window
         Grid.SetRow(rows, 1); view.Children.Add(rows);
         Grid.SetRow(pagination, 2); view.Children.Add(pagination);
         Grid.SetRow(actions, 3); view.Children.Add(actions);
-        Content = view;
+        Content = new Border { Margin = new Thickness(8), Classes = { "registerShell" }, Child = view };
         Reload();
     }
 

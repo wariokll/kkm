@@ -3,19 +3,21 @@
         x:Class="Retail.Register.Desktop.RegisterWindow"
         Title="Касса · прототип" Width="560" Height="334"
         MinWidth="420" MinHeight="260" WindowStartupLocation="CenterScreen">
+  <Border Margin="12" Classes="registerShell">
   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Margin="28" Spacing="12">
-      <TextBlock Text="Касса" FontSize="26" FontWeight="SemiBold" />
-      <TextBlock Text="Демонстрационный режим · эмулятор ККТ" />
+      <TextBlock Text="Касса" Classes="screenTitle" />
+      <TextBlock Text="Демонстрационный режим · эмулятор ККТ" Classes="detail" />
       <TextBlock Text="Штрихкод товара" Margin="0,10,0,0" />
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
         <TextBox x:Name="Barcode" PlaceholderText="Например, 2000000000015" IsEnabled="False"
                  AutomationProperties.Name="Штрихкод товара" AutomationProperties.AutomationId="Barcode"
                  KeyDown="OnBarcodeKeyDown" />
-        <Button x:Name="Sell" Grid.Column="1" Content="Оформить чек" IsEnabled="False"
+        <Button x:Name="Sell" Grid.Column="1" Content="Оформить чек" Classes="primary" IsEnabled="False"
                 AutomationProperties.AutomationId="Sell" Click="OnSellClick" />
       </Grid>
       <TextBlock x:Name="Status" Text="Подготовка локального каталога…" TextWrapping="Wrap" />
     </StackPanel>
   </ScrollViewer>
+  </Border>
 </Window>

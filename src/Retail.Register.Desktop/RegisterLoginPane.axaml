@@ -2,25 +2,40 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="using:Retail.Register.Desktop"
              x:Class="Retail.Register.Desktop.RegisterLoginPane">
-  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-    <StackPanel Margin="12,10" Spacing="8" MaxWidth="440" HorizontalAlignment="Stretch">
-      <TextBlock x:Name="PaneTitle" Text="Вход в кассу" FontSize="25" FontWeight="SemiBold"/>
-      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-        <ComboBox x:Name="EmployeePicker" PlaceholderText="Выберите сотрудника"
-                  HorizontalAlignment="Stretch" MinHeight="48"
-                  SelectionChanged="OnEmployeeChanged"
-                  AutomationProperties.Name="Сотрудник" AutomationProperties.AutomationId="RegisterEmployeePicker">
-          <ComboBox.ItemTemplate>
-            <DataTemplate><TextBlock Text="{ReflectionBinding DisplayName}" TextWrapping="Wrap"/></DataTemplate>
-          </ComboBox.ItemTemplate>
-        </ComboBox>
-        <Button Grid.Column="1" Content="Обновить" MinHeight="48" Click="OnReload"
-                AutomationProperties.AutomationId="ReloadRegisterEmployees"/>
+  <Border x:Name="LoginShell" Classes="registerShell">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <Grid ColumnDefinitions="0.9*,1.1*" x:Name="LoginComposition">
+        <Border x:Name="LoginBanner" Classes="loginBanner" Padding="24,28">
+          <StackPanel Spacing="8" VerticalAlignment="Center" MaxWidth="320">
+            <TextBlock Text="РАБОЧЕЕ МЕСТО" Foreground="{DynamicResource RegisterAccent}"
+                       FontSize="13" LetterSpacing="1.5" FontWeight="SemiBold"/>
+            <TextBlock Text="Касса" FontSize="42" FontWeight="Bold" Foreground="{DynamicResource RegisterText}"/>
+            <TextBlock Text="Продажи, смена и возвраты" FontSize="17" TextWrapping="Wrap" Foreground="{DynamicResource RegisterMuted}"/>
+          </StackPanel>
+        </Border>
+        <StackPanel x:Name="LoginForm" Grid.Column="1" Margin="16,14" Spacing="8"
+                    MaxWidth="380" VerticalAlignment="Center" HorizontalAlignment="Stretch">
+          <TextBlock x:Name="PaneTitle" Text="Вход в кассу" Classes="screenTitle"/>
+          <TextBlock x:Name="LoginHelp" Text="Выберите сотрудника и введите PIN." Classes="detail" TextWrapping="Wrap"/>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+            <ComboBox x:Name="EmployeePicker" PlaceholderText="Выберите сотрудника"
+                      HorizontalAlignment="Stretch" MinHeight="48"
+                      SelectionChanged="OnEmployeeChanged"
+                      AutomationProperties.Name="Сотрудник" AutomationProperties.AutomationId="RegisterEmployeePicker">
+              <ComboBox.ItemTemplate>
+                <DataTemplate><TextBlock Text="{ReflectionBinding DisplayName}" TextWrapping="Wrap"/></DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <Button Grid.Column="1" Content="↻" MinHeight="48" Click="OnReload"
+                    ToolTip.Tip="Обновить список сотрудников"
+                    AutomationProperties.Name="Обновить список сотрудников" AutomationProperties.AutomationId="ReloadRegisterEmployees"/>
+          </Grid>
+          <local:PinPad x:Name="Pad"/>
+          <Button x:Name="SignIn" Classes="primary" Content="Войти" Click="OnSubmit" MinHeight="50"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                  AutomationProperties.AutomationId="SignIn" IsEnabled="False"/>
+        </StackPanel>
       </Grid>
-      <local:PinPad x:Name="Pad"/>
-      <Button x:Name="SignIn" Content="Войти" Click="OnSubmit" MinHeight="50"
-              HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-              AutomationProperties.AutomationId="SignIn" IsEnabled="False"/>
-    </StackPanel>
-  </ScrollViewer>
+    </ScrollViewer>
+  </Border>
 </UserControl>

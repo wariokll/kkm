@@ -1,23 +1,35 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Retail.Register.Desktop.HeldBasketsWindow" Title="Отложенные чеки"
-        Width="590" Height="390" MinWidth="490" MinHeight="280" WindowStartupLocation="CenterOwner">
-  <Grid RowDefinitions="*,Auto,Auto" Margin="22" RowSpacing="10">
-    <ListBox x:Name="HeldReceiptsList" SelectionChanged="OnHeldSelectionChanged"
-             AutomationProperties.Name="Отложенные чеки" AutomationProperties.AutomationId="HeldReceiptsList">
-      <ListBox.ItemTemplate>
-        <DataTemplate>
-          <TextBlock Text="{ReflectionBinding Text}" TextWrapping="Wrap" />
-        </DataTemplate>
-      </ListBox.ItemTemplate>
-    </ListBox>
-    <TextBlock x:Name="HeldMessage" Grid.Row="1" TextWrapping="Wrap" AutomationProperties.AutomationId="HeldMessage" />
-    <WrapPanel Grid.Row="2" HorizontalAlignment="Right">
-      <Button x:Name="OpenHeldButton" Content="Открыть чек" Click="OnOpenHeld" IsEnabled="False" Margin="0,0,6,0"
-              AutomationProperties.AutomationId="OpenHeldBasket" />
-      <Button x:Name="CancelHeldButton" Content="Отменить чек" Click="OnCancelHeld" IsEnabled="False" Margin="0,0,6,0"
-              AutomationProperties.AutomationId="CancelHeldBasket" />
-      <Button Content="Закрыть" Click="OnClose" AutomationProperties.AutomationId="CloseHeldDialog" />
-    </WrapPanel>
-  </Grid>
+        Width="590" Height="390" MinWidth="490" MinHeight="280" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource RegisterCanvas}" Foreground="{DynamicResource RegisterText}">
+  <Border Classes="registerShell" Margin="12" Background="{DynamicResource RegisterSurface}">
+    <Grid RowDefinitions="Auto,*,Auto">
+      <StackPanel Margin="16,14,16,10" Spacing="3">
+        <TextBlock Text="Отложенные чеки" Classes="screenTitle"/>
+        <TextBlock Text="Выберите чек, чтобы продолжить продажу." Foreground="{DynamicResource RegisterMuted}" TextWrapping="Wrap"/>
+      </StackPanel>
+      <Grid Grid.Row="1" RowDefinitions="*,Auto" Margin="16,0,16,6" RowSpacing="6">
+        <ListBox x:Name="HeldReceiptsList" Classes="registerRows" SelectionChanged="OnHeldSelectionChanged"
+                 AutomationProperties.Name="Отложенные чеки" AutomationProperties.AutomationId="HeldReceiptsList">
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <TextBlock Text="{ReflectionBinding Text}" TextWrapping="Wrap"/>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <TextBlock x:Name="HeldMessage" Grid.Row="1" TextWrapping="Wrap" Foreground="{DynamicResource RegisterMuted}"
+                   AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="HeldMessage"/>
+      </Grid>
+      <Border Grid.Row="2" BorderBrush="{DynamicResource RegisterLine}" BorderThickness="0,1,0,0" Padding="16,10,16,12">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+          <Button x:Name="CancelHeldButton" Classes="danger" Content="Отменить чек" Click="OnCancelHeld" IsEnabled="False"
+                  AutomationProperties.AutomationId="CancelHeldBasket"/>
+          <Button Grid.Column="1" Content="Закрыть" Click="OnClose" AutomationProperties.AutomationId="CloseHeldDialog"/>
+          <Button x:Name="OpenHeldButton" Grid.Column="2" Classes="primary" Content="Открыть чек" Click="OnOpenHeld" IsEnabled="False"
+                  AutomationProperties.AutomationId="OpenHeldBasket"/>
+        </Grid>
+      </Border>
+    </Grid>
+  </Border>
 </Window>

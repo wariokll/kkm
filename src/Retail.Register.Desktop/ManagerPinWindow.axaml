@@ -2,13 +2,33 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="using:Retail.Register.Desktop"
         x:Class="Retail.Register.Desktop.ManagerPinWindow" Title="Подтверждение менеджера"
-        Width="520" Height="525" MinWidth="420" MinHeight="385" WindowStartupLocation="CenterOwner">
-  <Grid RowDefinitions="*,Auto" Margin="12" RowSpacing="6">
-    <local:RegisterLoginPane x:Name="ManagerLoginPane" SignInRequested="OnSignInRequested" ReloadRequested="OnReload"/>
-    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
-      <TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.AutomationId="ManagerPinStatus"/>
-      <Button Grid.Column="1" Content="Закрыть" Click="OnCancel" IsCancel="True" MinHeight="48"
-              AutomationProperties.AutomationId="CloseManagerPin"/>
+        Width="520" Height="425" MinWidth="420" MinHeight="385" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource RegisterCanvas}" Foreground="{DynamicResource RegisterText}">
+  <Window.Styles>
+    <Style Selector="ContentControl#ManagerKeypadHost Button">
+      <Setter Property="Padding" Value="2,0"/>
+    </Style>
+  </Window.Styles>
+  <Border Classes="registerShell" Margin="12" Background="{DynamicResource RegisterSurface}">
+    <Grid RowDefinitions="*,Auto">
+      <Grid ColumnDefinitions="*,1.25*" ColumnSpacing="12" Margin="16,12">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Spacing="8">
+            <local:RegisterLoginPane x:Name="ManagerLoginPane" SignInRequested="OnSignInRequested" ReloadRequested="OnReload"/>
+            <TextBlock x:Name="Status" TextWrapping="Wrap" Foreground="{DynamicResource RegisterMuted}"
+                       AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="ManagerPinStatus"/>
+          </StackPanel>
+        </ScrollViewer>
+        <ContentControl Grid.Column="1" x:Name="ManagerKeypadHost" VerticalAlignment="Center"
+                        HorizontalContentAlignment="Stretch"/>
+      </Grid>
+      <Border Grid.Row="1" BorderBrush="{DynamicResource RegisterLine}" BorderThickness="0,1,0,0" Padding="16,10,16,12">
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+          <Button Content="Закрыть" Click="OnCancel" IsCancel="True"
+                  AutomationProperties.AutomationId="CloseManagerPin"/>
+          <ContentControl x:Name="ManagerSubmitHost" MinWidth="152" HorizontalContentAlignment="Stretch"/>
+        </StackPanel>
+      </Border>
     </Grid>
-  </Grid>
+  </Border>
 </Window>

@@ -13,7 +13,7 @@ internal static class RegisterReceiptPadWindow
         var pad = new PinPad { IsMasked = false, AllowHex = true };
         pad.SetValue(previousValue.Trim());
         var cancel = new Button { Content = "Назад", IsCancel = true, MinHeight = 48, Margin = new Thickness(0, 0, 6, 0) };
-        var use = new Button { Content = "Использовать номер", MinHeight = 48 };
+        var use = new Button { Content = "Использовать номер", Classes = { "primary" }, MinHeight = 48 };
         AutomationProperties.SetAutomationId(cancel, "CancelReturnReceiptPad");
         AutomationProperties.SetAutomationId(use, "UseReturnReceiptNumber");
         pad.ValueChanged += (_, _) => use.IsEnabled = Normalize(pad.Value) is not null;
@@ -34,6 +34,10 @@ internal static class RegisterReceiptPadWindow
                 }
             }
         };
+        var body = (Control)dialog.Content!;
+        dialog.Content = null;
+        dialog.Content = new Border { Margin = new Thickness(8), Classes = { "registerShell" }, Child = body };
+        RegisterNumberEntry.FitHeight(dialog, owner);
         use.Click += (_, _) => dialog.Close(Normalize(pad.Value));
         cancel.Click += (_, _) => dialog.Close(null);
         return dialog.ShowDialog<string?>(owner);

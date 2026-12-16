@@ -114,9 +114,10 @@ public sealed class TouchTests
     }
 
     [Theory]
+    [InlineData(1180, 740)]
     [InlineData(800, 480)]
     [InlineData(640, 450)]
-    public async Task CompactCheckoutKeepsCatalogBasketAndSeparatePaymentTargetsInView(int width, int height)
+    public async Task CheckoutKeepsCatalogBasketAndSeparatePaymentTargetsInView(int width, int height)
     {
         var session = HeadlessUnitTestSession.GetOrStartForAssembly(typeof(TouchTests).Assembly);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
@@ -136,8 +137,19 @@ public sealed class TouchTests
                 Update(window);
                 var catalog = Find<ListBox>(window, "StockResults");
                 var basket = Find<ListBox>(window, "BasketResults");
-                Assert.InRange(catalog.Bounds.Height, 48, 480);
-                Assert.InRange(basket.Bounds.Height, 48, 480);
+                Assert.InRange(catalog.Bounds.Height, 48, (double)height);
+                Assert.InRange(basket.Bounds.Height, 48, (double)height);
+                var payment = Find<Border>(window, "RegisterPaymentBar");
+                var catalogEnd = catalog.TranslatePoint(new Point(catalog.Bounds.Width, 0), window)!.Value;
+                var basketStart = basket.TranslatePoint(default, window)!.Value;
+                var paymentStart = payment.TranslatePoint(default, window)!.Value;
+                var compact = height < 560 || width < 790;
+                Assert.True(catalogEnd.X <= basketStart.X);
+                Assert.Equal(compact, window.FindControl<Panel>("CompactPaymentHost")!.IsVisible);
+                if (compact)
+                    Assert.True(paymentStart.Y >= basketStart.Y + basket.Bounds.Height);
+                else
+                    Assert.InRange(paymentStart.X, basketStart.X - 1, basketStart.X + 1);
                 var cash = Find<Button>(window, "TakeCash");
                 var card = Find<Button>(window, "TakeCard");
                 var cashPosition = cash.TranslatePoint(default, window)!.Value;
@@ -147,6 +159,21 @@ public sealed class TouchTests
                 Assert.True(cardPosition.X - cashPosition.X >= cash.Bounds.Width);
                 Assert.True(cardPosition.X + card.Bounds.Width <= window.Bounds.Width);
                 Assert.True(cashPosition.Y + cash.Bounds.Height <= window.Bounds.Height);
+                var bonus = Find<TextBox>(window, "BonusPayment");
+                bonus.IsVisible = true;
+                Update(window);
+                Assert.True(card.TranslatePoint(default, window)!.Value.Y + card.Bounds.Height <= window.Bounds.Height);
+                Assert.True(basket.Bounds.Height >= 48);
+                var exact = Find<Button>(window, "UseExactCash");
+                var received = Find<TextBox>(window, "CashReceived");
+                if (compact)
+                {
+                    Assert.True(received.TranslatePoint(new Point(received.Bounds.Width, 0), window)!.Value.X
+                        <= bonus.TranslatePoint(default, window)!.Value.X);
+                    Assert.True(bonus.TranslatePoint(new Point(bonus.Bounds.Width, 0), window)!.Value.X
+                        <= exact.TranslatePoint(default, window)!.Value.X);
+                }
+                bonus.IsVisible = false;
                 var mode = Find<ToggleButton>(window, "RegisterEgaisMode");
                 // Opening the window refreshes employees once. No test terminal
                 // key is set, so that task completes locally without a network call.

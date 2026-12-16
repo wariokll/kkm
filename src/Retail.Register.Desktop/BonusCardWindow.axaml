@@ -1,23 +1,33 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Retail.Register.Desktop.BonusCardWindow" Title="Карта покупателя"
-        Width="560" MinWidth="425" MinHeight="225" MaxHeight="450" SizeToContent="Height" WindowStartupLocation="CenterOwner">
-  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-    <Grid RowDefinitions="Auto,Auto,Auto" Margin="22" RowSpacing="10">
-      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-        <TextBox x:Name="CardCode" PlaceholderText="Номер бонусной карты" KeyDown="OnCodeKeyDown" TextChanged="OnCodeChanged"
-                 AutomationProperties.Name="Номер бонусной карты" AutomationProperties.AutomationId="BonusCardCode" />
-        <Button x:Name="FindCardButton" Grid.Column="1" Content="Найти" Click="OnFindCard"
-                AutomationProperties.AutomationId="FindBonusCard" />
-      </Grid>
-      <TextBlock x:Name="CardMessage" Grid.Row="1" TextWrapping="Wrap" AutomationProperties.AutomationId="BonusCardMessage" />
-      <WrapPanel Grid.Row="2" HorizontalAlignment="Right">
-        <Button x:Name="ApplyCardButton" Content="Применить" Click="OnApplyCard" IsEnabled="False" Margin="0,0,6,0"
-                AutomationProperties.AutomationId="ApplyBonusCard" />
-        <Button x:Name="RemoveCardButton" Content="Снять карту" Click="OnRemoveCard" IsVisible="False" Margin="0,0,6,0"
-                AutomationProperties.AutomationId="RemoveBonusCard" />
-        <Button Content="Закрыть" Click="OnClose" AutomationProperties.AutomationId="CloseBonusCard" />
-      </WrapPanel>
+        Width="560" MinWidth="425" MinHeight="255" MaxHeight="420" SizeToContent="Height" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource RegisterCanvas}" Foreground="{DynamicResource RegisterText}">
+  <Border Classes="registerShell" Margin="12" Background="{DynamicResource RegisterSurface}">
+    <Grid RowDefinitions="Auto,*,Auto">
+      <StackPanel Margin="16,14,16,10" Spacing="3">
+        <TextBlock Text="Карта покупателя" Classes="screenTitle"/>
+        <TextBlock Text="Отсканируйте карту или введите её номер." Foreground="{DynamicResource RegisterMuted}" TextWrapping="Wrap"/>
+      </StackPanel>
+      <ScrollViewer Grid.Row="1" Margin="16,0,10,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Spacing="8" Margin="0,0,6,8">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBox x:Name="CardCode" PlaceholderText="Номер бонусной карты" KeyDown="OnCodeKeyDown" TextChanged="OnCodeChanged"
+                     AutomationProperties.Name="Номер бонусной карты" AutomationProperties.AutomationId="BonusCardCode"/>
+            <Button x:Name="FindCardButton" Grid.Column="1" Content="Найти" Click="OnFindCard" AutomationProperties.AutomationId="FindBonusCard"/>
+          </Grid>
+          <TextBlock x:Name="CardMessage" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="BonusCardMessage"/>
+        </StackPanel>
+      </ScrollViewer>
+      <Border Grid.Row="2" BorderBrush="{DynamicResource RegisterLine}" BorderThickness="0,1,0,0" Padding="16,10,16,12">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+          <Button x:Name="RemoveCardButton" Classes="danger" Content="Снять карту" Click="OnRemoveCard" IsVisible="False"
+                  AutomationProperties.AutomationId="RemoveBonusCard"/>
+          <Button Grid.Column="1" Content="Закрыть" Click="OnClose" AutomationProperties.AutomationId="CloseBonusCard"/>
+          <Button x:Name="ApplyCardButton" Grid.Column="2" Classes="primary" Content="Применить" Click="OnApplyCard" IsEnabled="False"
+                  AutomationProperties.AutomationId="ApplyBonusCard"/>
+        </Grid>
+      </Border>
     </Grid>
-  </ScrollViewer>
+  </Border>
 </Window>

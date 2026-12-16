@@ -306,7 +306,7 @@ public partial class StockWindow
     private void ShowBasketAmounts()
     {
         BasketTotal.Text = FormatMoney(_basket?.TotalKopecks ?? 0);
-        PaymentTitle.Text = "К ОПЛАТЕ";
+        PaymentTitle.Text = "К оплате";
         BasketDetail.Text = "";
         PaymentWarning.IsVisible = _basket?.HasMarkingCodes == true && !CanPayMarkedCash;
         PaymentWarning.Text = PaymentWarning.IsVisible ? MarkingPaymentUnavailable : "";
@@ -320,7 +320,7 @@ public partial class StockWindow
             detail += $" · {card.CustomerName} · К начислению {FormatBonus(basket.EstimateBonus(bonus))}";
             if (bonus > 0)
             {
-                PaymentTitle.Text = "НАЛИЧНЫМИ К ОПЛАТЕ";
+                PaymentTitle.Text = "Наличными к оплате";
                 BasketTotal.Text = FormatMoney(basket.TotalKopecks - bonus);
                 detail = $"Из {FormatMoney(basket.TotalKopecks)} · бонусы {FormatBonus(bonus)} · {detail}";
             }
