@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the retail stack in a disposable local cluster. No production config."""
 import argparse
+import csv
 import json
 import os
 import re
@@ -81,6 +82,53 @@ def wait_for_server(process, port):
     raise RuntimeError("server did not start in 60 seconds")
 
 
+def check_replay(work, pgenv, client, port, selected):
+    # This cluster was created by this harness. The replay itself receives a least-privilege
+    # account, so it cannot change the ledgers even if its own transaction guard regresses.
+    password = secrets.token_hex(24)
+    replay_role = "retail_replay_reader"
+    schema = f"""
+        CREATE ROLE {replay_role} LOGIN PASSWORD '{password}';
+        ALTER ROLE {replay_role} SET default_transaction_read_only = on;
+        GRANT USAGE ON SCHEMA public TO {replay_role};
+        GRANT SELECT ON inventory_movement, inventory_lot, inventory_document,
+            inventory_warehouse, inventory_marking_receipt_lot, inventory_stock_change TO {replay_role};
+    """
+    sp.run(["psql", "-X", "-v", "ON_ERROR_STOP=1", "-d", "retail_fixture"], cwd=work, env=pgenv,
+           input=schema, text=True, stdout=sp.DEVNULL, check=True, timeout=30)
+    query_env = client | {
+        "RetailReports__Connection": f"Host=127.0.0.1;Port={port};Database=retail_fixture;"
+                                    f"Username={replay_role};Password={password}"
+    }
+    cli = ROOT / "tools/Retail.BackOffice/bin/Release/net10.0/Retail.BackOffice.dll"
+    first, second = work / "replay-stock-1", work / "replay-stock-2"
+    for path in (first, second):
+        sp.run(["dotnet", cli, "replay-stock", path], env=query_env, cwd=work, check=True, timeout=90)
+    for name in ("Итог.csv", "Партии.csv", "Остатки.csv", "Расхождения.csv"):
+        if (first / name).read_bytes() != (second / name).read_bytes():
+            raise RuntimeError(f"Unchanged journal did not reproduce the same {name}")
+
+    def read(name):
+        with (first / name).open(encoding="utf-8-sig", newline="") as stream:
+            return list(csv.reader(stream, delimiter=";"))[1:]
+
+    summary = dict(read("Итог.csv"))
+    if summary["Расхождений"] != "0":
+        raise RuntimeError("The live stock index disagrees with the replay.")
+    lots = read("Партии.csv")
+    if "movements" in selected and not any(lot[5] and lot[7] for lot in lots):
+        raise RuntimeError("The replay lost the source lot or expiration of a transfer.")
+    if "counts" in selected:
+        if not any(lot[4] == "inventory_count" and lot[10] == "0" for lot in lots):
+            raise RuntimeError("The replay lost the depleted lot created by inventory count.")
+        if int(summary["Нулевых товарных ключей"]) <= 0:
+            raise RuntimeError("The replay omitted zero stock keys.")
+    return {"movements": int(summary["Движений"]),
+            "lots": int(summary["Партий с движениями"]),
+            "zero_keys": int(summary["Нулевых товарных ключей"]),
+            "sha256": summary["SHA-256 проекции"]}
+
+
 def run(args, work, results):
     for binary in ("dotnet", "initdb", "pg_ctl", "createdb", "psql"):
         if not shutil.which(binary):
@@ -157,6 +205,12 @@ def run(args, work, results):
                     str(ROOT / "tools/acceptance/stock-ledger-check.sql")],
                    cwd=work, env=pgenv, check=True, timeout=40)
             result.update(passed=True, seconds=round(time.monotonic()-start, 3))
+            print("== stock-replay ==", flush=True)
+            result = {"scenario": "stock-replay", "passed": False}
+            results.append(result)
+            start = time.monotonic()
+            result.update(check_replay(work, pgenv, client, pg, args.selected))
+            result.update(passed=True, seconds=round(time.monotonic()-start, 3))
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -193,7 +247,7 @@ def main():
         print(f"Acceptance failed: {error}", file=sys.stderr)
         return 1
     finally:
-        print(f"Passed {sum(item['passed'] for item in results)}/{len(args.selected) + 1}")
+        print(f"Passed {sum(item['passed'] for item in results)}/{len(args.selected) + 2}")
         if args.report:
             with args.report.open("x", encoding="utf-8") as output:
                 json.dump({"completed": completed, "emulators": True, "requested": args.selected,

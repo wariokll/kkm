@@ -36,10 +36,12 @@ if (builder.Configuration["RetailDeployment:Database"] is { } deployedDatabase)
 }
 
 var port = builder.Configuration.GetValue("JournalPort", 5080);
+using var registerTls = migrateOnly ? null : RegisterTlsEndpoint.Load(builder.Configuration, port);
 
 builder.WebHost.ConfigureKestrel(options =>
 {
     options.ListenLocalhost(port, endpoint => endpoint.Protocols = HttpProtocols.Http2);
+    registerTls?.Listen(options);
 });
 builder.Services.AddGrpc(options => options.MaxReceiveMessageSize = 64 * 1024);
 builder.Services.AddAuthentication(RetailTokenHandler.SchemeName)

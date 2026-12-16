@@ -22,10 +22,16 @@ public sealed partial class TouchTests
     {
         Assert.Equal("disposable-loopback", Environment.GetEnvironmentVariable("KKM_PIN_UI_LIVE"));
         var port = int.Parse(Environment.GetEnvironmentVariable("JournalPort")!, CultureInfo.InvariantCulture);
-        var endpoint = new Uri($"http://127.0.0.1:{port}");
+        var adminEndpoint = new Uri($"http://127.0.0.1:{port}");
+        var tlsPort = Environment.GetEnvironmentVariable("KKM_PIN_UI_MTLS_PORT");
+        var endpoint = tlsPort is null ? adminEndpoint
+            : new Uri($"https://localhost:{int.Parse(tlsPort, CultureInfo.InvariantCulture)}");
+        string? TlsSetting(string name) => tlsPort is null ? null : Environment.GetEnvironmentVariable(name);
         using var settings = new FixtureSettings(("RETAIL_KKT_DRIVER", "emulator"),
-            ("RETAIL_SERVER_ADDRESS", endpoint.AbsoluteUri), ("RETAIL_REGISTER_TERMINAL_KEY", null));
-        using var channel = GrpcChannel.ForAddress(endpoint);
+            ("RETAIL_SERVER_ADDRESS", endpoint.AbsoluteUri), ("RETAIL_REGISTER_TERMINAL_KEY", null),
+            ("RETAIL_REGISTER_CLIENT_CERTIFICATE_PATH", TlsSetting("RETAIL_REGISTER_CLIENT_CERTIFICATE_PATH")),
+            ("RETAIL_REGISTER_CLIENT_CERTIFICATE_PASSWORD", TlsSetting("RETAIL_REGISTER_CLIENT_CERTIFICATE_PASSWORD")));
+        using var channel = GrpcChannel.ForAddress(adminEndpoint);
         var accounts = new Accounts.AccountsClient(channel);
         var admin = await accounts.LoginAsync(new()
         {
@@ -61,6 +67,7 @@ public sealed partial class TouchTests
         var terminal = await accounts.ProvisionRegisterTerminalAsync(new() { RegisterId = register.ToString() },
             auth, cancellationToken: token);
         Environment.SetEnvironmentVariable("RETAIL_REGISTER_TERMINAL_KEY", terminal.TerminalKey);
+        if (tlsPort is not null) await CheckTlsEndpointAsync(endpoint, adminEndpoint, register, terminal.TerminalKey, token);
 
         var window = new StockWindow { Width = 800, Height = 600 };
         window.Show();
@@ -87,8 +94,8 @@ public sealed partial class TouchTests
             // Verify identity and privilege in the returned session, without performing a real refund.
             var assembly = typeof(StockWindow).Assembly;
             var connectionType = assembly.GetType("Retail.Register.Desktop.RegisterPinConnection", throwOnError: true)!;
-            var connection = Activator.CreateInstance(connectionType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-                binder: null, [endpoint, register, terminal.TerminalKey], CultureInfo.InvariantCulture)!;
+            var connection = connectionType.GetMethod("FromSettings", BindingFlags.Static | BindingFlags.NonPublic)!
+                .Invoke(null, [register, endpoint.AbsoluteUri])!;
             var approval = (ManagerPinWindow)Activator.CreateInstance(typeof(ManagerPinWindow), BindingFlags.Instance | BindingFlags.NonPublic,
                 binder: null, [connection, cashier.Id], CultureInfo.InvariantCulture)!;
             var approved = approval.ShowDialog<RegisterSession?>(window);
@@ -123,6 +130,39 @@ public sealed partial class TouchTests
             await accounts.LogoutAsync(new(), auth, cancellationToken: token);
         }
     });
+
+    private static async Task CheckTlsEndpointAsync(Uri endpoint, Uri adminEndpoint, Guid register, string key, CancellationToken token)
+    {
+        static string Read(string key) => Environment.GetEnvironmentVariable(key)
+            ?? throw new InvalidOperationException($"Missing disposable TLS fixture setting {key}.");
+
+        var password = Read("RETAIL_REGISTER_CLIENT_CERTIFICATE_PASSWORD");
+        var identity = new RegisterClientCertificate(Read("RETAIL_REGISTER_CLIENT_CERTIFICATE_PATH"), password);
+        var unlisted = new RegisterClientCertificate(Read("KKM_PIN_UI_MTLS_UNLISTED_CERTIFICATE_PATH"), password);
+        var sameAddressWrongName = new UriBuilder(endpoint) { Host = "127.0.0.1" }.Uri;
+
+        Assert.NotEmpty(await RegisterSession.ListPinEmployeesAsync(endpoint, register, key, token, identity));
+        var invalidTerminal = await Assert.ThrowsAsync<RpcException>(() =>
+            RegisterSession.ListPinEmployeesAsync(endpoint, Guid.NewGuid(), key, token, identity));
+        Assert.Equal(StatusCode.Unauthenticated, invalidTerminal.StatusCode);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            RegisterSession.ListPinEmployeesAsync(adminEndpoint, register, key, token, identity));
+
+        foreach (var (scenario, address, certificate) in new (string, Uri, RegisterClientCertificate?)[]
+        {
+            ("missing client certificate", endpoint, null),
+            ("unlisted client certificate", endpoint, unlisted),
+            ("incorrect server name", sameAddressWrongName, identity)
+        })
+        {
+            var rejected = await Assert.ThrowsAsync<RpcException>(() =>
+                RegisterSession.ListPinEmployeesAsync(address, register, key, token, certificate));
+            // TLS alerts can appear before or after a request is attempted by HTTP/2.
+            Assert.True((rejected.StatusCode is StatusCode.Unavailable or StatusCode.Internal)
+                && rejected.Status.DebugException is HttpRequestException or IOException,
+                $"{scenario}: {rejected.Status}");
+        }
+    }
 
     private static ComboBoxItem? LiveOption(Window window, ComboBox picker, PinEmployee employee)
     {

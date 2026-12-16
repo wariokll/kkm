@@ -16,12 +16,7 @@ public sealed partial class StockCache
         {
             throw new ArgumentException("Группы проверки возраста должны быть положительными.", nameof(ageRestrictedGroups));
         }
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            DefaultTimeout = 5,
-            Pooling = false
-        }.ToString();
+        _connectionString = RegisterDatabase.ConnectionString(databasePath);
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
         using var schema = connection.CreateCommand();
@@ -347,7 +342,7 @@ public sealed partial class StockCache
         var connection = new SqliteConnection(_connectionString);
         try
         {
-            connection.Open();
+            RegisterDatabase.Open(connection);
             return connection;
         }
         catch

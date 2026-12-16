@@ -13,12 +13,7 @@ public sealed class DemoCatalog
 
     public DemoCatalog(string databasePath)
     {
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            DefaultTimeout = 30,
-            Pooling = false
-        }.ToString();
+        _connectionString = RegisterDatabase.ConnectionString(databasePath, 30);
     }
 
     public static string BarcodeFor(int number)
@@ -83,7 +78,7 @@ public sealed class DemoCatalog
         var connection = new SqliteConnection(_connectionString);
         try
         {
-            connection.Open();
+            RegisterDatabase.Open(connection);
             return connection;
         }
         catch

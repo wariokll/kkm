@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
+    <Compile Include="../Shared/TlsCertificateUsage.cs" Link="TlsCertificateUsage.cs" />
     <PackageReference Include="Grpc.AspNetCore" />
     <PackageReference Include="Npgsql" />
     <ProjectReference Include="../Retail.Audit/Retail.Audit.csproj" />

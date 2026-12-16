@@ -9,6 +9,7 @@ using Retail.Register;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 if (args is ["register", var folder, var scanCount] && PositiveNumber(scanCount, out var scans))
 {
+    RegisterDatabase.ConfigureFromEnvironment();
     await MeasureRegisterAsync(folder, scans);
     return 0;
 }

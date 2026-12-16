@@ -10,10 +10,14 @@ public sealed record PinEmployee(string Id, string DisplayName, IReadOnlyList<st
 
 public sealed partial class RegisterSession
 {
+    public static Task<IReadOnlyList<PinEmployee>> ListPinEmployeesAsync(Uri endpoint, Guid registerId,
+        string terminalKey, CancellationToken token) =>
+        ListPinEmployeesAsync(endpoint, registerId, terminalKey, token, null);
+
     public static async Task<IReadOnlyList<PinEmployee>> ListPinEmployeesAsync(Uri endpoint, Guid registerId,
-        string terminalKey, CancellationToken token)
+        string terminalKey, CancellationToken token, RegisterClientCertificate? certificate)
     {
-        using var channel = PinChannel(endpoint);
+        using var channel = PinChannel(endpoint, certificate);
         var directory = await new Accounts.AccountsClient(channel).RegisterPinListAsync(new RegisterPinListRequest
         {
             RegisterId = registerId.ToString(), TerminalKey = terminalKey
@@ -23,18 +27,26 @@ public sealed partial class RegisterSession
 
     public static Task<RegisterSession> LoginWithPinAsync(Uri endpoint, Guid registerId, string terminalKey,
         string employeeId, string pin, CancellationToken token) =>
-        LoginWithRegisterPinAsync(endpoint, registerId, terminalKey, employeeId, pin, manager: false, token);
+        LoginWithPinAsync(endpoint, registerId, terminalKey, employeeId, pin, token, null);
+
+    public static Task<RegisterSession> LoginWithPinAsync(Uri endpoint, Guid registerId, string terminalKey,
+        string employeeId, string pin, CancellationToken token, RegisterClientCertificate? certificate) =>
+        LoginWithRegisterPinAsync(endpoint, registerId, terminalKey, employeeId, pin, manager: false, token, certificate);
 
     public static Task<RegisterSession> LoginManagerWithPinAsync(Uri endpoint, Guid registerId, string terminalKey,
         string employeeId, string pin, CancellationToken token) =>
-        LoginWithRegisterPinAsync(endpoint, registerId, terminalKey, employeeId, pin, manager: true, token);
+        LoginManagerWithPinAsync(endpoint, registerId, terminalKey, employeeId, pin, token, null);
+
+    public static Task<RegisterSession> LoginManagerWithPinAsync(Uri endpoint, Guid registerId, string terminalKey,
+        string employeeId, string pin, CancellationToken token, RegisterClientCertificate? certificate) =>
+        LoginWithRegisterPinAsync(endpoint, registerId, terminalKey, employeeId, pin, manager: true, token, certificate);
 
     private static async Task<RegisterSession> LoginWithRegisterPinAsync(Uri endpoint, Guid registerId, string terminalKey,
-        string employee, string pin, bool manager, CancellationToken token)
+        string employee, string pin, bool manager, CancellationToken token, RegisterClientCertificate? certificate)
     {
         if (pin.Length == 0 || !pin.All(char.IsAsciiDigit))
             throw new ArgumentException("Введите PIN: только цифры от 0 до 9.", nameof(pin));
-        var channel = PinChannel(endpoint);
+        var channel = PinChannel(endpoint, certificate);
         try
         {
             using var receiptKey = manager ? null : ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -89,13 +101,23 @@ public sealed partial class RegisterSession
         }
     }
 
-    private static GrpcChannel PinChannel(Uri endpoint)
+    private static GrpcChannel PinChannel(Uri endpoint, RegisterClientCertificate? certificate)
     {
         if (!endpoint.IsAbsoluteUri || endpoint.UserInfo.Length != 0 || endpoint.Query.Length != 0
             || endpoint.Fragment.Length != 0 || endpoint.AbsolutePath != "/"
             || !(endpoint.Scheme == "https" || endpoint.Scheme == "http" && endpoint.IsLoopback))
             throw new ArgumentException("Укажите адрес HTTPS или локальный адрес HTTP.");
-        return GrpcChannel.ForAddress(endpoint,
-            new GrpcChannelOptions { HttpHandler = new SocketsHttpHandler { AllowAutoRedirect = false } });
+        if (certificate is not null && endpoint.Scheme != "https")
+            throw new InvalidDataException("Сертификат кассы требует адрес HTTPS.");
+        var handler = certificate?.CreateHandler() ?? new SocketsHttpHandler { AllowAutoRedirect = false };
+        try
+        {
+            return GrpcChannel.ForAddress(endpoint, new GrpcChannelOptions { HttpHandler = handler, DisposeHttpClient = true });
+        }
+        catch
+        {
+            handler.Dispose();
+            throw;
+        }
     }
 }

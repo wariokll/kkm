@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using System.Text.Json;
+using Retail.Register;
 
 namespace Retail.Register.Desktop;
 
@@ -10,6 +11,27 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--managed-register-capabilities"])
+        {
+            return RegisterMaintenance.PrintCapabilities();
+        }
+        if (!RegisterMaintenance.AllowsLaunch())
+        {
+            Console.Error.WriteLine("Эта учебная касса запускается только через локальный менеджер обновлений.");
+            return 78;
+        }
+        try
+        {
+            RegisterDatabase.ConfigureFromEnvironment();
+        }
+        catch (InvalidOperationException failure)
+        {
+            Console.Error.WriteLine(failure.Message);
+            if (args is ["--kkt-status"])
+                return 1;
+            RegisterApplication.StartupProblem = failure.Message;
+            return AppBuilder.Configure<RegisterApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+        }
         if (args is ["--kkt-status"])
         {
             try
@@ -32,6 +54,8 @@ internal static class Program
 
 public sealed class RegisterApplication : Application
 {
+    internal static string? StartupProblem { get; set; }
+
     public override void Initialize()
     {
         Styles.Add(TouchStyles.CreateTheme());
@@ -46,21 +70,47 @@ public sealed class RegisterApplication : Application
         {
             try
             {
-                desktop.MainWindow = desktop.Args?.Contains("--demo") == true ? new RegisterWindow() : new StockWindow(FiscalConfiguration.Read());
+                desktop.MainWindow = StartupProblem is { } problem
+                    ? ErrorWindow("Касса не запущена", problem)
+                    : desktop.Args?.Contains("--demo") == true
+                        ? new RegisterWindow()
+                        : new StockWindow(FiscalConfiguration.Read());
             }
-            catch (PoscenterException problem)
+            catch (PoscenterException failure)
             {
-                desktop.MainWindow = new Window
-                {
-                    Title = "Настройки ККТ",
-                    Width = 480,
-                    SizeToContent = SizeToContent.Height,
-                    Content = new TextBlock { Text = problem.Message, Margin = new Thickness(24), TextWrapping = Avalonia.Media.TextWrapping.Wrap }
-                };
+                desktop.MainWindow = ErrorWindow("Настройки ККТ", failure.Message);
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException) when (RegisterDatabase.EncryptionEnabled)
+            {
+                desktop.MainWindow = ErrorWindow("Кассовая база не открылась",
+                    "Не удалось открыть зашифрованную кассовую базу. Обратитесь к администратору. Не заменяйте файлы кассы вручную.");
             }
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private static Window ErrorWindow(string title, string message)
+    {
+        var close = new Button { Content = "Закрыть", MinHeight = 48, MinWidth = 120 };
+        var window = new Window
+        {
+            Title = title,
+            Width = 480,
+            SizeToContent = SizeToContent.Height,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(24),
+                Spacing = 16,
+                Children =
+                {
+                    new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                    close
+                }
+            }
+        };
+        close.Click += (_, _) => window.Close();
+        return window;
     }
 }
 

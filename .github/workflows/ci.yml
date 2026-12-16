@@ -38,6 +38,33 @@ jobs:
       - uses: actions/checkout@v5
       - run: python3 -B -m unittest discover -s tools/operations -v
 
+  cashier-encryption:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build pinned SQLCipher Community and verify cashier encryption
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libssl-dev zlib1g-dev
+          native="$RUNNER_TEMP/retail-sqlcipher"
+          mkdir -p "$native"
+          git -C "$native" init
+          git -C "$native" fetch --depth 1 https://github.com/sqlcipher/sqlcipher.git 9c847bda1c2a24f1fdec634399529253163766fc
+          git -C "$native" checkout --detach FETCH_HEAD
+          test "$(git -C "$native" rev-parse HEAD)" = 9c847bda1c2a24f1fdec634399529253163766fc
+          (
+            cd "$native"
+            ./configure --disable-tcl CFLAGS="-O2 -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=3 -DSQLITE_EXTRA_INIT=sqlcipher_extra_init -DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown" LDFLAGS="-lcrypto"
+            make -j2
+          )
+          dotnet build src/Retail.Register.Desktop -c Release
+          bash tools/operations/check-cashier-encryption.sh "$native/libsqlite3.so" "$native/sqlite3"
+          RETAIL_TEST_SQLCIPHER="$native/sqlite3" python3 -B -m unittest discover -s tools/operations -p 'test_register_sqlcipher_migration.py' -v
+
   linux-packages:
     runs-on: ubuntu-latest
     steps:
@@ -219,6 +246,12 @@ jobs:
             cat journal.log
             exit 1
           fi
+
+      - name: Reproduce the stock projection from the journal
+        shell: bash
+        run: |
+          RETAIL_REPORT_OUT="$(mktemp -d)"
+          RetailReports__Connection="$ConnectionStrings__Journal" dotnet run --project tools/Retail.BackOffice -c Release --no-build -- replay-stock "$RETAIL_REPORT_OUT/replay"
 
   windows-release:
     if: github.event_name == 'workflow_dispatch'

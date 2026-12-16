@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Isolated Linux smoke. Never connects to an existing database or endpoint.
+set +x
+set -euo pipefail
+umask 077
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+server_dll="$PWD/src/Retail.Server/bin/Release/net10.0/Retail.Server.dll"
+
+for tool in dotnet openssl initdb pg_ctl createdb; do command -v "$tool" >/dev/null; done
+case "$(uname -m)" in
+  x86_64) rid=linux-x64 ;;
+  aarch64) rid=linux-arm64 ;;
+  *) printf 'Use Linux x64 or arm64 for the smoke.\n' >&2; exit 1 ;;
+esac
+dotnet build src/Retail.Server -c Release -m:1 -p:UseSharedCompilation=false
+dotnet build tests/Retail.Register.Desktop.Tests -c Release -m:1 -p:UseSharedCompilation=false \
+  -r "$rid" --self-contained false -p:RegisterPinLive=true
+
+work=$(mktemp -d)
+server_pid=
+cleanup() {
+  if [[ -n "$server_pid" ]]; then
+    kill "$server_pid" 2>/dev/null || true
+    wait "$server_pid" 2>/dev/null || true
+  fi
+  if [[ -f "$work/data/postmaster.pid" ]]; then
+    pg_ctl -D "$work/data" -m fast stop >/dev/null 2>&1 || true
+  fi
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+
+# Override these distinct loopback ports when they are already in use.
+pg_port=${KKM_MTLS_SMOKE_POSTGRES_PORT:-55466}
+export JournalPort=${KKM_MTLS_SMOKE_ADMIN_PORT:-5086}
+export RetailRegisterTls__Port=${KKM_MTLS_SMOKE_REGISTER_PORT:-5446}
+for port in "$pg_port" "$JournalPort" "$RetailRegisterTls__Port"; do
+  [[ $port =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 ]]
+  if (: >"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+    printf 'Refusing to use existing listener on port %s.\n' "$port" >&2
+    exit 1
+  fi
+done
+[[ "$pg_port" != "$JournalPort" && "$pg_port" != "$RetailRegisterTls__Port" && "$JournalPort" != "$RetailRegisterTls__Port" ]]
+
+db_password=$(openssl rand -hex 18)
+printf '%s\n' "$db_password" >"$work/db-password"
+pg_share=()
+if [[ -n ${KKM_MTLS_SMOKE_POSTGRES_SHARE:-} ]]; then pg_share=(-L "$KKM_MTLS_SMOKE_POSTGRES_SHARE"); fi
+initdb -D "$work/data" "${pg_share[@]}" --locale=C --encoding=UTF8 \
+  --username=kkm_mtls_fixture --auth=scram-sha-256 --pwfile="$work/db-password" >"$work/init.log"
+if ! pg_ctl -D "$work/data" -l "$work/postgres.log" -o "-h 127.0.0.1 -c unix_socket_directories='' -p $pg_port" -w start; then
+  cat "$work/postgres.log" >&2
+  exit 1
+fi
+(unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGOPTIONS PGDATABASE PGSSLMODE PGTARGETSESSIONATTRS
+ PGPASSWORD="$db_password" createdb -h 127.0.0.1 -p "$pg_port" -U kkm_mtls_fixture kkm_mtls)
+export ConnectionStrings__Journal="Host=127.0.0.1;Port=$pg_port;Database=kkm_mtls;Username=kkm_mtls_fixture;Password=$db_password"
+
+export KKM_FIXTURE_PFX_PASSWORD="$(openssl rand -hex 19)"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc -days 1 -sha256 \
+  -subj '/CN=KKM one-time TLS smoke root' -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
+  -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$work/root.key" -out "$work/root.crt"
+printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature' \
+  'extendedKeyUsage=serverAuth' 'subjectAltName=DNS:localhost' >"$work/server.ext"
+printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature' \
+  'extendedKeyUsage=clientAuth' >"$work/client.ext"
+issue() {
+  local name=$1 extensions=$2
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \
+    -subj "/CN=KKM smoke $name" -keyout "$work/$name.key" -out "$work/$name.csr"
+  openssl x509 -req -days 1 -sha256 -in "$work/$name.csr" -CA "$work/root.crt" -CAkey "$work/root.key" \
+    -CAcreateserial -extfile "$work/$extensions.ext" -out "$work/$name.crt"
+  openssl pkcs12 -export -in "$work/$name.crt" -inkey "$work/$name.key" \
+    -passout env:KKM_FIXTURE_PFX_PASSWORD -out "$work/$name.pfx"
+}
+issue server server
+issue allowed client
+issue unlisted client
+
+export RetailAdmin__Login=mtls_smoke_admin
+export RetailAdmin__Password="$(openssl rand -hex 16)"
+export RetailRegisterPin__Pepper="$(openssl rand -hex 32)"
+export RetailRegisterTls__Enabled=true RetailRegisterTls__ListenAddress=127.0.0.1
+export RetailRegisterTls__ServerCertificatePath="$work/server.pfx"
+export RetailRegisterTls__ServerCertificatePassword="$KKM_FIXTURE_PFX_PASSWORD"
+export RetailRegisterTls__AllowedClientSha256__0="$(openssl x509 -in "$work/allowed.crt" -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)"
+
+(
+  # A developer's appsettings or ambient integration credentials must not reach this server.
+  for variable in $(compgen -e); do
+    case "$variable" in
+      PATH|DOTNET_ROOT|JournalPort|ConnectionStrings__Journal|RetailAdmin__Login|RetailAdmin__Password|RetailRegisterPin__Pepper|RetailRegisterTls__Enabled|RetailRegisterTls__ListenAddress|RetailRegisterTls__Port|RetailRegisterTls__ServerCertificatePath|RetailRegisterTls__ServerCertificatePassword|RetailRegisterTls__AllowedClientSha256__0) ;;
+      *) unset "$variable" ;;
+    esac
+  done
+  export HOME="$work" DOTNET_EnableDiagnostics=0
+  cd "$work"
+  exec dotnet "$server_dll"
+) >"$work/server.log" 2>&1 &
+server_pid=$!
+ready=false
+for attempt in {1..100}; do
+  kill -0 "$server_pid" 2>/dev/null || break
+  if (: >"/dev/tcp/127.0.0.1/$JournalPort") 2>/dev/null; then ready=true; break; fi
+  sleep .2
+done
+if [[ $ready != true ]]; then cat "$work/server.log" >&2; exit 1; fi
+
+# Process-only trust root for this smoke. The name on the certificate is still checked.
+SSL_CERT_FILE="$work/root.crt" KKM_PIN_UI_LIVE=disposable-loopback KKM_PIN_UI_MTLS_PORT="$RetailRegisterTls__Port" \
+  RETAIL_REGISTER_CLIENT_CERTIFICATE_PATH="$work/allowed.pfx" RETAIL_REGISTER_CLIENT_CERTIFICATE_PASSWORD="$KKM_FIXTURE_PFX_PASSWORD" \
+  KKM_PIN_UI_MTLS_UNLISTED_CERTIFICATE_PATH="$work/unlisted.pfx" \
+  dotnet test tests/Retail.Register.Desktop.Tests -c Release -r "$rid" --no-build -p:RegisterPinLive=true \
+    --filter 'FullyQualifiedName~LocalPinLoginAndManagerConfirmation'

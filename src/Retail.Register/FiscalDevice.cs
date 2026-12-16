@@ -22,10 +22,7 @@ public sealed partial class CashFiscalEmulator(string databasePath, TimeProvider
     private readonly long _documentCapacity = documentCapacity > 0 ? documentCapacity
         : throw new ArgumentOutOfRangeException(nameof(documentCapacity));
 
-    private readonly string _connectionString = new SqliteConnectionStringBuilder
-    {
-        DataSource = databasePath, DefaultTimeout = 5, Pooling = false
-    }.ToString();
+    private readonly string _connectionString = RegisterDatabase.ConnectionString(databasePath);
 
     public Task<FiscalSaleConfirmation> FiscalizeSaleAsync(CashReceipt receipt, CancellationToken token) =>
         Task.Run(() => FiscalizeSale(receipt, token), token);
@@ -158,7 +155,7 @@ public sealed partial class CashFiscalEmulator(string databasePath, TimeProvider
     {
         token.ThrowIfCancellationRequested();
         using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        RegisterDatabase.Open(connection);
         using var settings = connection.CreateCommand();
         settings.CommandText = "PRAGMA synchronous=FULL;";
         settings.ExecuteNonQuery();

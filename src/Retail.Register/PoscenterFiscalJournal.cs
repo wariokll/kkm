@@ -32,11 +32,8 @@ internal sealed class PoscenterFiscalJournal(string path)
             }
             token.ThrowIfCancellationRequested();
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-            {
-                DataSource = _path, DefaultTimeout = 5, Pooling = false
-            }.ToString());
-            connection.Open();
+            using var connection = new SqliteConnection(RegisterDatabase.ConnectionString(_path));
+            RegisterDatabase.Open(connection);
             using var setup = Command(connection, """
                 PRAGMA synchronous = FULL;
                 CREATE TABLE IF NOT EXISTS poscenter_device (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), id TEXT NOT NULL);

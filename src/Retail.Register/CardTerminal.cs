@@ -20,10 +20,7 @@ public interface ICardTerminal
 
 public sealed class CardTerminalEmulator(string databasePath, bool declinePayments = false) : ICardTerminal
 {
-    private readonly string _connectionString = new SqliteConnectionStringBuilder
-    {
-        DataSource = databasePath, DefaultTimeout = 5, Pooling = false
-    }.ToString();
+    private readonly string _connectionString = RegisterDatabase.ConnectionString(databasePath);
 
     public Task<CardPaymentResult> PayAsync(CardPaymentRequest request, CancellationToken token) =>
         Task.Run(() => Execute(request, declinePayments ? CardPaymentStatus.Declined : CardPaymentStatus.Approved, token)!, token);
@@ -44,7 +41,7 @@ public sealed class CardTerminalEmulator(string databasePath, bool declinePaymen
         }
 
         using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        RegisterDatabase.Open(connection);
         using var settings = connection.CreateCommand();
         settings.CommandText = "PRAGMA synchronous=FULL;";
         settings.ExecuteNonQuery();

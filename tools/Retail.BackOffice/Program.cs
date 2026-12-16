@@ -19,6 +19,12 @@ internal static class Program
         try
         {
             if (args is ["namespace"]) { Console.WriteLine(Guid.CreateVersion7()); return 0; }
+            if (args is ["replay-stock", _] or ["replay-stock", _, _])
+            {
+                var filter = args.Length == 3 ? Guid.ParseExact(args[2], "D") : (Guid?)null;
+                if (filter == Guid.Empty) throw new InvalidDataException("Укажите UUID склада.");
+                return await StockReplay.RunAsync(args[1],filter,cancel.Token);
+            }
             if (args is ["report", var start, var end, var output])
             {
                 var from = DateOnly.ParseExact(start, "yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -48,6 +54,7 @@ internal static class Program
                     reconcile package.json SERVER NEW_DIRECTORY
                     rollback package.json SERVER --apply
                     report YYYY-MM-DD YYYY-MM-DD NEW_DIRECTORY
+                    replay-stock NEW_DIRECTORY [WAREHOUSE_UUID]
                     """);
                 return 1;
             }
@@ -78,7 +85,11 @@ internal static class Program
         catch (RpcException e) { Console.Error.WriteLine($"gRPC {e.StatusCode}: {e.Status.Detail}"); }
         catch (PostgresException e) { Console.Error.WriteLine($"PostgreSQL: {e.SqlState} {e.MessageText}"); }
         catch (NpgsqlException) { Console.Error.WriteLine("Не удалось прочитать БД. Проверьте подключение и доступ."); }
-        catch (OperationCanceledException) { Console.Error.WriteLine("Прервано. Проверьте уже проведённые партии."); }
+        catch (OperationCanceledException)
+        {
+            Console.Error.WriteLine(args.FirstOrDefault() == "replay-stock" ? "Воспроизведение прервано, БД не изменялась."
+                : "Прервано. Проверьте уже проведённые партии.");
+        }
         catch (Exception e) when (e is IOException or InvalidDataException or FormatException or JsonException or
             ArgumentException or MalformedLineException or OverflowException or UnauthorizedAccessException)
         {
