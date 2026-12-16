@@ -32,7 +32,7 @@ done
 for pkg in retail-register retail-backoffice; do
     [[ -s "$root/usr/share/applications/$pkg.desktop" ]]
 done
-for command in retail_ops.py retail_update.py retail_wal.py retail_diagnostics.py retail_watch.py retail_register_update.py retail_restore_drill.py; do
+for command in retail_ops.py retail_update.py retail_wal.py retail_diagnostics.py retail_watch.py retail_register_update.py retail_restore_drill.py retail_register_readiness.py; do
     [[ -s "$root/opt/retail/tools/$command" ]]
 done
 # The bundled runtime and SQLite must actually start. With a fresh directory

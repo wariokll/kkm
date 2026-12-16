@@ -5,11 +5,13 @@ import datetime as dt
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import stat
 import subprocess as sp
 import sys
+import tempfile
 import uuid
 import zipfile
 
@@ -20,6 +22,14 @@ CAPABILITY = b"retail-register-maintenance:1:stock=13:fiscal=6:terminal=1"
 SCHEMA = {"stock": 13, "fiscal": 6, "terminal": 1}
 MARKER = ".retail-managed"
 LEASE = ".retail-release.lock"
+BINDING = "retail-managed-emulator:2:"
+CIPHER_ENV = ("RETAIL_SQLITE_KEY_FILE", "RETAIL_SQLCIPHER_LIBRARY", "RETAIL_SQLCIPHER_SHA256")
+CIPHER_READY = b"retail-register-ready:sqlcipher:1:stock=13:fiscal=6:terminal=1"
+CIPHER_CONTRACT = b"retail-register-cipher-probe:1"
+CIPHER_ERRORS = {3: "Fiscal shift is open", 4: "Register has pending work",
+                 5: "Encrypted register state, key or schema could not be verified",
+                 6: "SQLCipher credentials or provider are missing or invalid",
+                 7: "The encrypted probe did not own the emulator maintenance lock"}
 PENDING = (
     "pending_card_sale", "pending_egais_sale", "pending_egais_return",
     "pending_marking_cash_sale", "pending_bonus_payment", "pending_catalog",
@@ -36,11 +46,89 @@ def check_directory(path, enroll=False):
     marker = path / MARKER
     if marker.is_symlink() or marker.exists() == enroll:
         raise ValueError("Unexpected register enrollment status")
-    if not enroll and marker.read_text(encoding="ascii").strip() != "retail-managed-emulator:1":
-        raise ValueError("Unknown register enrollment")
     driver = os.environ.get("RETAIL_KKT_DRIVER", "")
     if driver != "emulator":
         raise ValueError("Set RETAIL_KKT_DRIVER=emulator explicitly")
+
+
+def storage_mode():
+    present = [variable in os.environ for variable in CIPHER_ENV]
+    if not any(present):
+        return "plain"
+    if not all(present) or any(not os.environ[name] for name in CIPHER_ENV):
+        raise ValueError("All three SQLCipher environment settings are required")
+    return "sqlcipher"
+
+
+def read_enrolled(root, data):
+    """Read, but never adopt or modify, an existing local root/data binding."""
+    state = common.read(root / "active.json")
+    if (not isinstance(state, dict) or set(state) != {"format", "binding", "data_directory", "storage", "current", "previous"}
+        or state["format"] != 2 or not isinstance(state["binding"], str)
+        or not common.GENERATION.fullmatch(state["binding"]) or state["storage"] not in {"plain", "sqlcipher"}
+        or state["data_directory"] != str(data.resolve())):
+        raise ValueError("The release root is not securely paired with this register directory")
+    marker = data / MARKER
+    if marker.is_symlink() or marker.read_text(encoding="ascii").strip() != BINDING + state["binding"]:
+        raise ValueError("The register data binding does not match the release root")
+    release(root, state["current"])
+    if state["previous"] is not None:
+        release(root, state["previous"])
+    return state
+
+
+def verify_mode(state):
+    if state["storage"] != storage_mode():
+        raise ValueError("Register SQLite mode does not match its enrolled mode")
+
+
+def database_signature(data):
+    signature = []
+    for name in (STOCK, FISCAL, TERMINAL):
+        path = data / name
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar = path.with_name(path.name + suffix)
+            if sidecar.exists() or sidecar.is_symlink():
+                raise ValueError("Database sidecar is present; close/recover the old register before updating")
+        try:
+            value = path.lstat()
+        except FileNotFoundError:
+            if name != TERMINAL:
+                raise ValueError("Missing or unexpected local database") from None
+            signature.append(None)
+            continue
+        if not stat.S_ISREG(value.st_mode):
+            raise ValueError("Missing or unexpected local database")
+        signature.append((value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns))
+    return signature
+
+
+def verify_release_data(data, exe, lock, storage):
+    before = database_signature(data)
+    if storage == "plain":
+        verify_quiet(data)
+    else:
+        verify_cipher(data, exe, lock)
+    if database_signature(data) != before:
+        raise ValueError("Register data changed during readiness inspection")
+    return before
+
+
+def verify_cipher(data, exe, lock):
+    # Do not let an older binary interpret an unknown readiness flag as a
+    # GUI launch on real data. The version handshake gets no data/lease/key.
+    if probe_capability(exe, "--managed-register-cipher-contract") != CIPHER_CONTRACT:
+        raise ValueError("This release has no verified SQLCipher maintenance probe")
+    keep = {"PATH", "HOME", "USERPROFILE", "SystemRoot", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR",
+            "DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "DOTNET_EnableDiagnostics", *CIPHER_ENV}
+    environment = {name: value for name, value in os.environ.items() if name in keep}
+    environment.update(RETAIL_KKT_DRIVER="emulator", RETAIL_REGISTER_UPDATE_LEASE=lock["token"],
+                       RETAIL_REGISTER_DATA=str(data))
+    # No key, key path, machine path, or contents appear in argv/result.
+    result = sp.run([str(exe), "--managed-register-cipher-readiness"], cwd=exe.parent, env=environment,
+                    stderr=sp.DEVNULL, stdout=sp.PIPE, timeout=60, check=False)
+    if result.returncode or result.stdout.strip() != CIPHER_READY:
+        raise ValueError(CIPHER_ERRORS.get(result.returncode, "This release has no verified SQLCipher maintenance probe"))
 
 
 def connect(path, schema):
@@ -48,7 +136,7 @@ def connect(path, schema):
         raise ValueError("Missing or unexpected local database")
     if any(path.with_name(path.name + suffix).exists() for suffix in ("-wal", "-shm", "-journal")):
         raise ValueError("Database sidecar is present; close/recover the old register before updating")
-    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True, timeout=1.0)
     try:
         db.execute("PRAGMA query_only=ON")
         db.execute("PRAGMA trusted_schema=OFF")
@@ -132,10 +220,19 @@ def binary(path, rid):
     return path / ("Retail.Register.Desktop.exe" if rid.startswith("win-") else "Retail.Register.Desktop")
 
 
+def probe_capability(exe, option):
+    keep = {"PATH", "HOME", "USERPROFILE", "SystemRoot", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR",
+            "DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "DOTNET_EnableDiagnostics"}
+    environment = {k: v for k, v in os.environ.items() if k in keep}
+    with tempfile.TemporaryDirectory(prefix="retail-capabilities-") as work:
+        environment.update(RETAIL_KKT_DRIVER="emulator", RETAIL_REGISTER_DATA=work)
+        result = sp.run([str(exe), option], cwd=work, env=environment, stderr=sp.DEVNULL,
+                        stdout=sp.PIPE, timeout=20, check=False)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
 def capabilities(exe):
-    result = sp.check_output([str(exe), "--managed-register-capabilities"], cwd=exe.parent,
-                             stderr=sp.DEVNULL, timeout=20)
-    if result.strip() != CAPABILITY:
+    if probe_capability(exe, "--managed-register-capabilities") != CAPABILITY:
         raise ValueError("Register binary has no compatible controlled-emulator contract")
 
 
@@ -150,12 +247,23 @@ def manifest(item):
     return item
 
 
+def raw_key(file, size):
+    return size in {64, 65, 66} and re.fullmatch(rb"[0-9a-f]{64}(?:\r?\n)?", file.read(67))
+
+
 def package_files(root):
     for path in root.rglob("*"):
         rel = common.archive_path(path.relative_to(root).as_posix())
         if path.is_symlink() or common.forbidden(rel) or (not path.is_dir() and not path.is_file()):
             raise ValueError("Do not put credentials, site state or links in release files")
         if path.is_file():
+            configured = os.environ.get("RETAIL_SQLITE_KEY_FILE")
+            if configured and Path(configured).is_file() and os.path.samefile(configured, path):
+                raise ValueError("Do not include the cashier key file in release files")
+            if path.stat().st_size in {64, 65, 66}:
+                with path.open("rb") as file:
+                    if raw_key(file, path.stat().st_size):
+                        raise ValueError("Do not include raw key material in release files")
             yield path, rel
 
 
@@ -203,6 +311,10 @@ def extract(package, digest, scratch):
                     common.forbidden(path)):
                     raise ValueError("Unexpected, unsafe or duplicate release entry")
                 seen.add(str(path).casefold())
+                if entry.file_size in {64, 65, 66}:
+                    with archive.open(entry) as source:
+                        if raw_key(source, entry.file_size):
+                            raise ValueError("Release contains raw key material")
             exe = binary(scratch / "register", item["rid"])
             for entry in items:
                 path = scratch / common.archive_path(entry.filename)
@@ -249,36 +361,46 @@ def enroll(root, data, publish, version):
     if publish.is_relative_to(root) or root.is_relative_to(publish):
         raise ValueError("Keep the publishing and managed directories separate")
     check_directory(data, enroll=True)
-    with lease(data):
+    with lease(data) as lock:
         check_directory(data, enroll=True)
         if active.exists():
             raise ValueError("Do not replace an enrolled register")
-        verify_quiet(data)
-        capabilities(binary(publish, common.rid()))
+        mode = storage_mode()
+        exe = binary(publish, common.rid())
+        capabilities(exe)
+        verify_release_data(data, exe, lock, mode)
         list(package_files(publish))
         item = {"id": uuid.uuid4().hex, "version": version}
         shutil.copytree(publish, release(root, item))
+        binding = uuid.uuid4().hex
         fd = os.open(data / MARKER, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(fd, "w") as marker:
-            marker.write("retail-managed-emulator:1\n")
+            marker.write(BINDING + binding + "\n")
         # If interrupted before this step, direct launch stays blocked.
-        common.write(active, {"current": item, "previous": None})
+        common.write(active, {"format": 2, "binding": binding, "data_directory": str(data.resolve()),
+                              "storage": mode, "current": item, "previous": None})
     return item
 
 
 def switch(root, data, start, through, package=None, digest=None):
     check_directory(data)
     window(start, through)
-    with lease(data):
-        current = common.read(root / "active.json")
-        verify_quiet(data)
+    read_enrolled(root, data)
+    with lease(data) as lock:
+        current = read_enrolled(root, data)
+        verify_mode(current)
+        exe = binary(release(root, current["current"]), common.rid())
+        before = verify_release_data(data, exe, lock, current["storage"])
         if package is None:
             if current.get("previous") is None:
                 raise ValueError("No previous register release")
             target = current["previous"]
-            capabilities(binary(release(root, target), common.rid()))
+            previous_exe = binary(release(root, target), common.rid())
+            capabilities(previous_exe)
+            if verify_release_data(data, previous_exe, lock, current["storage"]) != before:
+                raise ValueError("Register data changed between release inspections")
             window(start, through)
-            common.write(root / "active.json", {"current": target, "previous": current["current"]})
+            common.write(root / "active.json", {**current, "current": target, "previous": current["current"]})
             return target
         target_id = uuid.uuid4().hex
         scratch = root / "releases" / target_id
@@ -288,21 +410,38 @@ def switch(root, data, start, through, package=None, digest=None):
             if item["previous"] != current["current"]["version"]:
                 raise ValueError("Package requires a different predecessor")
             target = {"id": target_id, "version": item["version"]}
-            capabilities(binary(release(root, target), common.rid()))
-            verify_quiet(data)
+            candidate = binary(release(root, target), common.rid())
+            capabilities(candidate)
+            if verify_release_data(data, candidate, lock, current["storage"]) != before:
+                raise ValueError("Register data changed between release inspections")
             window(start, through)
             # Do not delete the staged files on a post-replace fsync error.
         except BaseException:
             shutil.rmtree(scratch)
             raise
-        common.write(root / "active.json", {"current": target, "previous": current["current"]})
+        common.write(root / "active.json", {**current, "current": target, "previous": current["current"]})
         return target
+
+
+def check(root, data):
+    check_directory(data)
+    read_enrolled(root, data)
+    with lease(data) as lock:
+        state = read_enrolled(root, data)
+        verify_mode(state)
+        exe = binary(release(root, state["current"]), common.rid())
+        verify_release_data(data, exe, lock, state["storage"])
+        return {"shift_open": False, "pending": 0, "schemas": SCHEMA, "storage": state["storage"],
+                "version": state["current"]["version"], "generation": state["current"]["id"]}
 
 
 def launch(root, data):
     check_directory(data)
+    read_enrolled(root, data)
     with lease(data) as lock:
-        current = common.read(root / "active.json")["current"]
+        state = read_enrolled(root, data)
+        verify_mode(state)
+        current = state["current"]
         exe = binary(release(root, current), common.rid())
         env = dict(os.environ, RETAIL_REGISTER_UPDATE_LEASE=lock["token"], RETAIL_REGISTER_DATA=str(data))
         child = sp.Popen([str(exe)], cwd=exe.parent, env=env)
@@ -335,7 +474,7 @@ def main():
         action.add_argument("--start", type=dt.datetime.fromisoformat, required=True)
         action.add_argument("--through", type=dt.datetime.fromisoformat, required=True)
     sub.add_parser("launch")
-    sub.add_parser("status")
+    sub.add_parser("status", aliases=["check"])
     args = parser.parse_args()
     root, data = args.root.resolve(), args.data.resolve()
     if args.action == "pack":
@@ -345,11 +484,8 @@ def main():
             raise ValueError("Provide separate and private register data and deployment directories")
         if args.action == "launch":
             return launch(root, data)
-        if args.action == "status":
-            check_directory(data)
-            with lease(data):
-                verify_quiet(data)
-            print(json.dumps({"shift_open": False, "pending": 0, "schemas": SCHEMA}))
+        if args.action in {"status", "check"}:
+            print(json.dumps(check(root, data), sort_keys=True))
             return 0
         if args.action == "enroll":
             result = enroll(root, data, args.published.resolve(), args.version)

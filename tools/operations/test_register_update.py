@@ -1,6 +1,9 @@
 import datetime as dt
+import os
 from pathlib import Path
+import shutil
 import sqlite3
+import subprocess as sp
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -129,3 +132,81 @@ class RegisterReleaseTests(unittest.TestCase):
         with patch.dict("os.environ", {"RETAIL_KKT_DRIVER": "poscenter"}):
             with self.assertRaisesRegex(ValueError, "emulator"):
                 update.check_directory(self.data, enroll=True)
+
+    @patch("retail_register_update.capabilities")
+    def test_checkpointed_plain_wal_creates_no_sidecars(self, _):
+        for db in (self.stock, self.fiscal):
+            self.execute(db, "PRAGMA journal_mode=WAL; PRAGMA wal_checkpoint(TRUNCATE);")
+        before = update.database_signature(self.data)
+        paths = {path.name for path in self.data.iterdir()}
+        item = update.enroll(self.root, self.data, self.publish, "0.1.0")
+        status = update.check(self.root, self.data)
+        self.assertEqual((status["version"], status["generation"]), (item["version"], item["id"]))
+        package = update.pack(self.publish, self.package, "0.1.1", "0.1.0")
+        update.switch(self.root, self.data, self.start, self.through, self.package, package["sha256"])
+        update.switch(self.root, self.data, self.start, self.through)
+        self.assertEqual(update.database_signature(self.data), before)
+        self.assertEqual({path.name for path in self.data.iterdir()}, paths | {update.MARKER})
+
+    @patch("retail_register_update.capabilities")
+    def test_check_pairing_and_unknown_legacy(self, _):
+        copied = self.data.parent / "unrelated-data"
+        shutil.copytree(self.data, copied)
+        other_root = self.root.parent / "unrelated-release"
+        other_root.mkdir()
+        update.enroll(self.root, self.data, self.publish, "0.1.0")
+        update.enroll(other_root, copied, self.publish, "0.1.0")
+        pointer = (self.root / "active.json").read_bytes()
+        before = self.stock.read_bytes()
+        result = update.check(self.root, self.data)
+        self.assertEqual((result["storage"], result["pending"]), ("plain", 0))
+        self.assertEqual(self.stock.read_bytes(), before)
+        self.assertEqual((self.root / "active.json").read_bytes(), pointer)
+        with update.lease(self.data):
+            with self.assertRaisesRegex(ValueError, "maintenance lock"):
+                update.check(self.root, self.data)
+            with self.assertRaisesRegex(ValueError, "not securely paired"):
+                update.check(self.root, copied)
+            with self.assertRaisesRegex(ValueError, "not securely paired"):
+                update.switch(self.root, copied, self.start, self.through)
+        marker = self.data / update.MARKER
+        marker.write_text("retail-managed-emulator:1\n", encoding="ascii")
+        with self.assertRaisesRegex(ValueError, "binding does not match"):
+            update.check(self.root, self.data)
+
+    @patch("retail_register_update.capabilities")
+    def test_package_refuses_unlabelled_raw_key(self, _):
+        path = self.publish / "empty-looking.txt"
+        path.write_text("ac" * 32 + "\n", encoding="ascii")
+        with self.assertRaisesRegex(ValueError, "raw key material"):
+            update.pack(self.publish, self.package, "0.1.1", "0.1.0")
+        self.assertFalse(self.package.exists())
+
+    @patch("retail_register_update.sp.run")
+    def test_cipher_probe_does_not_send_key_or_data_to_old_binary(self, run):
+        settings = dict(zip(update.CIPHER_ENV, ("fixture-key-path", "fixture-library", "fixture-checksum")))
+        with patch.dict(os.environ, settings):
+            exe = update.binary(self.publish, update.common.rid())
+            run.return_value = sp.CompletedProcess([], 78, stdout=b"")
+            with self.assertRaisesRegex(ValueError, "no verified SQLCipher"):
+                update.verify_release_data(self.data, exe, {"token": "fixture-lease"}, "sqlcipher")
+            self.assertEqual(run.call_count, 1)
+            argv, call = run.call_args.args[0], run.call_args.kwargs
+            self.assertEqual(argv[-1], "--managed-register-cipher-contract")
+            self.assertTrue(all(name not in call["env"] for name in update.CIPHER_ENV))
+            self.assertNotEqual(call["env"]["RETAIL_REGISTER_DATA"], str(self.data))
+            self.assertNotIn("RETAIL_REGISTER_UPDATE_LEASE", call["env"])
+
+    @patch("retail_register_update.capabilities")
+    @patch("retail_register_update.verify_release_data")
+    def test_cipher_mode_missing_or_mixed_settings_fail_without_probe(self, probe, _):
+        settings = dict(zip(update.CIPHER_ENV, ("fixture-key", "fixture-library", "fixture-checksum")))
+        with patch.dict(os.environ, settings):
+            update.enroll(self.root, self.data, self.publish, "0.1.0")
+        probe.reset_mock()
+        with self.assertRaisesRegex(ValueError, "mode does not match"):
+            update.check(self.root, self.data)
+        with patch.dict(os.environ, {update.CIPHER_ENV[0]: "fixture-key"}):
+            with self.assertRaisesRegex(ValueError, "All three"):
+                update.check(self.root, self.data)
+        probe.assert_not_called()

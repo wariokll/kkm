@@ -112,6 +112,38 @@ public static class RegisterDatabase
         }
     }
 
+    /// <summary>Inspect an existing, exclusively stopped cashier database without creating WAL sidecars.
+    /// The caller must hold the local maintenance lease and preflight all sidecars.</summary>
+    public static SqliteConnection OpenReadOnly(string path)
+    {
+        SqliteConnection connection;
+        lock (Gate)
+        {
+            _opened = true;
+            // The caller holds the emulator lease and rejects all sidecars.
+            // SQLite read-only WAL connections can still create -wal/-shm.
+            var uri = new Uri(Path.GetFullPath(path)).AbsoluteUri + "?mode=ro&immutable=1";
+            connection = new SqliteConnection(new SqliteConnectionStringBuilder(Build(uri, 2))
+            {
+                Mode = SqliteOpenMode.ReadOnly
+            }.ToString());
+        }
+
+        try
+        {
+            Open(connection);
+            using var guard = connection.CreateCommand();
+            guard.CommandText = "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;";
+            guard.ExecuteNonQuery();
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
+    }
+
     internal static void Open(SqliteConnection connection)
     {
         connection.Open();

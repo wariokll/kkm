@@ -63,6 +63,8 @@ jobs:
           )
           dotnet build src/Retail.Register.Desktop -c Release
           bash tools/operations/check-cashier-encryption.sh "$native/libsqlite3.so" "$native/sqlite3"
+          dotnet publish src/Retail.Register.Desktop -c Release -r linux-x64 --self-contained false -o .local/cipher-update
+          bash tools/operations/check-cipher-register-update.sh "$native/libsqlite3.so" "$native/sqlite3" .local/cipher-update
           RETAIL_TEST_SQLCIPHER="$native/sqlite3" python3 -B -m unittest discover -s tools/operations -p 'test_register_sqlcipher_migration.py' -v
 
   linux-packages:

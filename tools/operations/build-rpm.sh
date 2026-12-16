@@ -45,7 +45,7 @@ for app in Retail.Server Retail.Register.Desktop Retail.BackOffice.Desktop; do
             install -Dm644 "$here/$unit" "$payload/usr/lib/systemd/system/$unit"
             files+=$'\n'"/usr/lib/systemd/system/$unit"
         done
-        for command in retail_ops.py retail_update.py retail_wal.py retail_diagnostics.py retail_watch.py retail_register_update.py retail_restore_drill.py; do
+        for command in retail_ops.py retail_update.py retail_wal.py retail_diagnostics.py retail_watch.py retail_register_update.py retail_restore_drill.py retail_register_readiness.py; do
             install -Dm644 "$here/$command" "$payload/opt/retail/tools/$command"
         done
         files+=$'\n''/opt/retail/tools'

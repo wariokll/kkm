@@ -15,6 +15,15 @@ internal static class Program
         {
             return RegisterMaintenance.PrintCapabilities();
         }
+        if (args is ["--managed-register-cipher-contract"])
+        {
+            Console.WriteLine("retail-register-cipher-probe:1");
+            return 0;
+        }
+        if (args is ["--managed-register-cipher-readiness"])
+        {
+            return CipherMaintenance.Readiness();
+        }
         if (!RegisterMaintenance.AllowsLaunch())
         {
             Console.Error.WriteLine("Эта учебная касса запускается только через локальный менеджер обновлений.");

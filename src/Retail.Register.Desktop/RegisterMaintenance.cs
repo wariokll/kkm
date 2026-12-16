@@ -47,6 +47,16 @@ internal static class RegisterMaintenance
         return (long)query.ExecuteScalar()!;
     }
 
+    internal static bool OwnsEmulatorLease(string data)
+    {
+        var token = Environment.GetEnvironmentVariable("RETAIL_REGISTER_UPDATE_LEASE");
+        var lease = Path.Combine(data, ".retail-release.lock");
+        return Environment.GetEnvironmentVariable("RETAIL_KKT_DRIVER") == "emulator"
+            && token is { Length: 32 } && token.All(char.IsAsciiHexDigit)
+            && (File.GetAttributes(lease) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0
+            && File.ReadAllText(lease).Trim() == token;
+    }
+
     internal static bool AllowsLaunch()
     {
         try
@@ -58,12 +68,13 @@ internal static class RegisterMaintenance
             try { _ = File.GetAttributes(marker); }
             catch (FileNotFoundException) { return true; }
             catch (DirectoryNotFoundException) { return true; }
-            if (File.ReadAllText(marker).Trim() != "retail-managed-emulator:1")
+            var binding = File.ReadAllText(marker).Trim();
+            if (binding != "retail-managed-emulator:1" &&
+                !(binding.StartsWith("retail-managed-emulator:2:", StringComparison.Ordinal) &&
+                  binding["retail-managed-emulator:2:".Length..] is { Length: 32 } id &&
+                  id.All(char.IsAsciiHexDigit)))
                 return false;
-            var token = Environment.GetEnvironmentVariable("RETAIL_REGISTER_UPDATE_LEASE");
-            return Environment.GetEnvironmentVariable("RETAIL_KKT_DRIVER") == "emulator"
-                && token is { Length: 32 } && token.All(char.IsAsciiHexDigit)
-                && File.ReadAllText(Path.Combine(data, ".retail-release.lock")).Trim() == token;
+            return OwnsEmulatorLease(data);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {

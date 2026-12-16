@@ -146,9 +146,15 @@ def build_package(installed, output, release_version, schema, previous_version, 
 
 
 def forbidden(rel):
-    return rel.name.casefold().startswith("appsettings") or rel.suffix.casefold() in {
-        ".env", ".pem", ".pfx", ".key", ".sqlite", ".db"
-    }
+    name = rel.name.casefold()
+    sqlite_names = (".db", ".db3", ".sqlite", ".sqlite3")
+    sqlite_sidecars = ("-wal", "-shm", "-journal")
+    return (name.startswith(("appsettings", ".env."))
+            or name in {".retail-managed", ".retail-release.lock"}
+            or name.endswith((".env", ".pem", ".pfx", ".p12", ".pkcs12", ".key", ".pk8"))
+            or name.endswith(sqlite_names)
+            # Even without the database itself, a WAL or rollback journal can contain full records.
+            or any(name.endswith(extension + tail) for extension in sqlite_names for tail in sqlite_sidecars))
 
 
 
