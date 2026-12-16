@@ -14,6 +14,7 @@
     <Protobuf Include="../../contracts/egais.proto" ProtoRoot="../../contracts" GrpcServices="Client" />
     <ProjectReference Include="../../src/Retail.Register/Retail.Register.csproj" />
     <Compile Include="../../src/Shared/RegisterReceiptSignature.cs" Link="RegisterReceiptSignature.cs" />
+    <Compile Include="../../src/Shared/SyncChecksum.cs" Link="SyncChecksum.cs" />
   </ItemGroup>
 </Project>
 

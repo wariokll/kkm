@@ -101,9 +101,10 @@ if (args is ["catalog-sync", var syncEndpoint] && Uri.TryCreate(syncEndpoint, Ur
     return 0;
 }
 
-if (args is ["register-sales", var saleEndpoint] && Uri.TryCreate(saleEndpoint, UriKind.Absolute, out var saleAddress))
+if (args is [("register-sales" or "register-sales-legacy-lab"), var saleEndpoint]
+    && Uri.TryCreate(saleEndpoint, UriKind.Absolute, out var saleAddress))
 {
-    await RegisterSaleScenario.RunAsync(saleAddress);
+    await RegisterSaleScenario.RunAsync(saleAddress, expectLegacyAgeAudit: args[0] == "register-sales-legacy-lab");
     return 0;
 }
 
@@ -226,6 +227,7 @@ Console.Error.WriteLine("""
       revaluation <address>
       catalog-sync <address>
       register-sales <address>
+      register-sales-legacy-lab <loopback-address>
       basket <address>
       cash-sales <address>
       card-crash <address>

@@ -11,8 +11,12 @@ using Retail.Sync;
 
 internal static class RegisterSaleScenario
 {
-    public static async Task RunAsync(Uri address)
+    public static async Task RunAsync(Uri address, bool expectLegacyAgeAudit = false)
     {
+        if (expectLegacyAgeAudit && !address.IsLoopback)
+        {
+            throw new ArgumentException("The legacy age-audit comparison is for an isolated loopback server only.", nameof(address));
+        }
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var token = limit.Token;
         using var channel = GrpcChannel.ForAddress(address);
@@ -185,9 +189,12 @@ internal static class RegisterSaleScenario
             await ExpectErrorAsync(Submit(receipt, wrongRegister, keyId.ToString(), signed), StatusCode.PermissionDenied);
             await ExpectErrorAsync(GetDocumentAsync(receipt), StatusCode.NotFound);
 
-            var invalidAge = receipt.Clone();
-            invalidAge.AgeEvidence.Method = RegisterAgeMethod.Unspecified;
-            await ExpectErrorAsync(Submit(invalidAge, sender, keyId.ToString(), Sign(invalidAge)), StatusCode.InvalidArgument);
+            if (!expectLegacyAgeAudit)
+            {
+                var invalidAge = receipt.Clone();
+                invalidAge.AgeEvidence.Method = RegisterAgeMethod.Unspecified;
+                await ExpectErrorAsync(Submit(invalidAge, sender, keyId.ToString(), Sign(invalidAge)), StatusCode.InvalidArgument);
+            }
             var changedEvidence = receipt.Clone();
             changedEvidence.AgeEvidence.AttemptId = NewId();
             await ExpectErrorAsync(Submit(changedEvidence, sender, keyId.ToString(), signed), StatusCode.PermissionDenied);
@@ -197,8 +204,11 @@ internal static class RegisterSaleScenario
             var submitted = await Task.WhenAll(Enumerable.Range(0, 4)
                 .Select(_ => Submit(receipt, sender, keyId.ToString(), signed)));
             var stored = submitted.Single(reply => !reply.Duplicate);
+            var requestChecksum = SHA256.HashData(receipt.ToByteArray());
             Require(submitted.All(reply => reply.DocumentId == receipt.ReceiptId
-                && reply.JournalSequence == stored.JournalSequence), "relayed receipt commits exactly once");
+                && reply.JournalSequence == stored.JournalSequence
+                && reply.ChecksumSha256.Equals(SyncChecksum.ReceiptAcknowledgement(requestChecksum, reply))),
+                "relayed receipt commits exactly once and all acknowledgement checksums match");
             Require((await GetDocumentAsync(receipt)).Status == InventoryDocumentStatus.Posted, "relayed receipt posts a document");
             var after = await stock.GetBalanceAsync(new GetBalanceRequest
             {
@@ -220,11 +230,18 @@ internal static class RegisterSaleScenario
                 AfterPosition = baseline.CheckedEntries, PageSize = 100
             }, cancellationToken: token);
             var posting = entries.Entries.Where(entry => entry.SubjectId == receipt.ReceiptId).ToArray();
-            Require(posting.Select(entry => entry.Action).SequenceEqual(new[] { "register.sale.age_verified", "inventory.sale_posted", "event.appended" })
+            string[] postingActions = expectLegacyAgeAudit
+                ? ["inventory.sale_posted", "event.appended"]
+                : ["register.sale.age_verified", "inventory.sale_posted", "event.appended"];
+            Require(posting.Select(entry => entry.Action).SequenceEqual(postingActions)
                 && posting.All(entry => entry.ActorId == first.Id)
                 && entries.Entries.All(entry => entry.SubjectId != revoked.ReceiptId),
-                "relayed sale belongs to its original cashier");
+                "relayed sale belongs to its original cashier and has the expected audit capabilities");
             Console.WriteLine("Receipt relay passed: original actor after logout, one posting, changed payload, wrong key and register, revoked role.");
+            if (expectLegacyAgeAudit)
+            {
+                Console.WriteLine("Legacy audit limit confirmed: signed receipt posted once, but no server-side age-verification event was recorded.");
+            }
 
             Task<Session> LoginRaw(User actor, string register, ByteString proofPublicKey) =>
                 access.LoginAsync(new LoginRequest
@@ -241,6 +258,7 @@ internal static class RegisterSaleScenario
                 new Stock.StockClient(channel).SubmitRegisterSaleAsync(request, new Metadata
                 {
                     { "authorization", "Bearer " + sendingSession.Token },
+                    { SyncChecksum.ReceiptHeader, SHA256.HashData(request.ToByteArray()) },
                     { RegisterReceiptSignature.KeyHeader, verificationKey },
                     { RegisterReceiptSignature.SignatureHeader, signature }
                 }, cancellationToken: token).ResponseAsync;
