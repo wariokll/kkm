@@ -9,8 +9,13 @@ public sealed partial class StockCache
 {
     private readonly string _connectionString;
 
-    public StockCache(string databasePath)
+    public StockCache(string databasePath, IEnumerable<int>? ageRestrictedGroups = null)
     {
+        _ageGroups = new HashSet<int>(ageRestrictedGroups ?? []);
+        if (_ageGroups.Any(group => group <= 0))
+        {
+            throw new ArgumentException("Группы проверки возраста должны быть положительными.", nameof(ageRestrictedGroups));
+        }
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = databasePath,
@@ -53,6 +58,7 @@ public sealed partial class StockCache
 
         InitializeCatalog(schema);
         InitializeCashSales(schema);
+        InitializeAgeChecks(schema);
         InitializeEgaisCashSales(schema);
         if (version < 2)
         {

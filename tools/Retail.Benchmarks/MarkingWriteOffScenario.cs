@@ -25,7 +25,7 @@ internal static class MarkingWriteOffScenario
 
     public static async Task RunAsync(Uri address, int port)
     {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        using var limit = ScenarioBudget.Start(45);
         var token = limit.Token;
         using var channel = GrpcChannel.ForAddress(address);
         var admin = await BenchmarkAccess.AdminAsync(channel, address, token);

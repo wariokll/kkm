@@ -1,0 +1,126 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Retail.BackOffice.Desktop.OfficeWindow" Title="Торговый учёт · Рабочее место"
+        Width="1160" Height="765" MinWidth="940" MinHeight="660" WindowStartupLocation="CenterScreen">
+  <Window.Styles>
+    <Style Selector="Button"><Setter Property="Padding" Value="14,8"/></Style>
+    <Style Selector="TextBlock.caption"><Setter Property="Opacity" Value="0.76"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
+    <Style Selector="TextBlock.heading"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="18"/></Style>
+    <Style Selector="Button.primary"><Setter Property="Background" Value="#10675D"/><Setter Property="Foreground" Value="White"/></Style>
+  </Window.Styles>
+  <Grid Margin="24,18" RowDefinitions="*,Auto" RowSpacing="14">
+    <Grid x:Name="Body">
+      <StackPanel x:Name="LoginPanel" Width="380" VerticalAlignment="Center" Spacing="10">
+        <TextBlock Text="Торговый учёт" FontSize="30" FontWeight="SemiBold"/>
+        <TextBlock Text="Рабочее место товароведа и бухгалтера" Classes="caption" Margin="0,0,0,12"/>
+        <TextBlock Text="Сервер"/>
+        <TextBox x:Name="Server" Text="http://127.0.0.1:5080" AutomationProperties.Name="Адрес сервера"/>
+        <TextBlock Text="Логин"/>
+        <TextBox x:Name="Login" AutomationProperties.Name="Логин" AutomationProperties.AutomationId="Login"/>
+        <TextBlock Text="Пароль"/>
+        <TextBox x:Name="Password" PasswordChar="●" AutomationProperties.Name="Пароль" AutomationProperties.AutomationId="Password"/>
+        <Button Classes="primary" Click="SignIn" IsDefault="True" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                Content="Войти" Margin="0,8" AutomationProperties.AutomationId="SignIn"/>
+      </StackPanel>
+      <Grid x:Name="Desk" IsVisible="False" RowDefinitions="Auto,*" RowSpacing="12">
+        <Grid ColumnDefinitions="*,Auto,300,Auto" ColumnSpacing="10">
+          <StackPanel>
+            <TextBlock Text="Торговый учёт" FontSize="21" FontWeight="SemiBold"/>
+            <TextBlock x:Name="Identity" Classes="caption"/>
+          </StackPanel>
+          <TextBlock Grid.Column="1" Text="Склад" VerticalAlignment="Center"/>
+          <ComboBox Grid.Column="2" x:Name="Warehouse" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                    AutomationProperties.Name="Склад" AutomationProperties.AutomationId="Warehouse"/>
+          <Button Grid.Column="3" Content="Выйти" Click="SignOut" VerticalAlignment="Center"/>
+        </Grid>
+        <TabControl Grid.Row="1" x:Name="Pages">
+          <TabItem Header="Приёмка">
+            <Grid Margin="0,14,0,0" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="12">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock x:Name="Inbox" Text="Входящие документы" Classes="heading" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Content="Обновить журнал" Click="LoadReceipts" AutomationProperties.AutomationId="LoadReceipts"/>
+              </Grid>
+              <Grid Grid.Row="1" ColumnDefinitions="2*,3*" ColumnSpacing="18">
+                <ListBox x:Name="Invoices" AutomationProperties.Name="Входящие документы"/>
+                <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
+                  <TextBlock x:Name="InvoiceTitle" Classes="heading" TextWrapping="Wrap"/>
+                  <TextBlock x:Name="Systems" Grid.Row="1" TextWrapping="Wrap" AutomationProperties.AutomationId="Systems"/>
+                  <ListBox Grid.Row="2" x:Name="InvoiceLines" AutomationProperties.Name="Позиции поставщика"/>
+                  <StackPanel x:Name="Mapping" Grid.Row="3" Spacing="6">
+                    <TextBlock Classes="caption" Text="Для сопоставления выберите строку и отсканируйте штрихкод товара."/>
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                      <TextBox x:Name="Barcode" PlaceholderText="Штрихкод" AutomationProperties.Name="Штрихкод сопоставления"/>
+                      <Button Grid.Column="1" Content="Найти" Click="FindProduct"/>
+                      <Button Grid.Column="2" Content="Сопоставить" Click="MapProduct" x:Name="MapButton" IsEnabled="False"/>
+                    </Grid>
+                    <TextBlock x:Name="Found" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </Grid>
+              </Grid>
+              <Grid x:Name="CheckArea" Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="14">
+                <StackPanel Spacing="6">
+                  <TextBlock Classes="caption" Text="Факт: штрихкод;количество, по одной позиции в строке"/>
+                  <TextBox x:Name="Scans" AcceptsReturn="True" Height="90" AutomationProperties.Name="Сканирование приёмки"/>
+                </StackPanel>
+                <ListBox Grid.Column="1" x:Name="Variance" AutomationProperties.Name="Результат сверки"/>
+              </Grid>
+              <StackPanel Grid.Row="3" x:Name="CheckActions" Orientation="Horizontal" Spacing="8">
+                <Button Content="Сверить с УПД" Click="CheckInvoice"/>
+                <Button Classes="primary" Content="Провести поступление" Click="PostInvoice" x:Name="AcceptButton" IsEnabled="False"/>
+              </StackPanel>
+            </Grid>
+          </TabItem>
+          <TabItem Header="Остатки и партии">
+            <Grid RowDefinitions="Auto,*,Auto,0.65*" RowSpacing="12" Margin="0,14,0,0">
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <TextBox x:Name="Search" PlaceholderText="Название или штрихкод" AutomationProperties.Name="Поиск по остаткам"/>
+                <Button Grid.Column="1" Content="Загрузить остатки" Click="LoadStock" AutomationProperties.AutomationId="LoadStock"/>
+                <Button Grid.Column="2" Content="Сохранить CSV" Click="ExportStock"/>
+              </Grid>
+              <ListBox x:Name="Balances" Grid.Row="1" AutomationProperties.Name="Остатки товаров"/>
+              <StackPanel Grid.Row="2" Spacing="8" Orientation="Horizontal">
+                <Button Content="Партии и сроки годности" Click="LoadLots"/>
+                <ComboBox Width="220" x:Name="LabelPrice" PlaceholderText="Тип цены" AutomationProperties.Name="Тип цены для ценника"/>
+                <Button Content="Ценник для печати" Click="SaveLabel"/>
+              </StackPanel>
+              <ListBox Grid.Row="3" x:Name="Lots" AutomationProperties.Name="Сроки годности"/>
+            </Grid>
+          </TabItem>
+          <TabItem x:Name="Operations" Header="Складские операции">
+            <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" Margin="0,14,0,0" RowSpacing="12">
+              <Grid ColumnDefinitions="245,*,Auto" ColumnSpacing="10">
+                <ComboBox x:Name="Kind" HorizontalAlignment="Stretch" AutomationProperties.Name="Операция"/>
+                <ComboBox Grid.Column="1" x:Name="Supplier" PlaceholderText="Поставщик (необязательно)" HorizontalAlignment="Stretch" AutomationProperties.Name="Поставщик"/>
+                <ComboBox Grid.Column="1" x:Name="PriceType" PlaceholderText="Тип цены" HorizontalAlignment="Stretch" AutomationProperties.Name="Тип цены"/>
+                <TextBox Grid.Column="1" x:Name="Reason" MaxLength="200" PlaceholderText="Причина списания" AutomationProperties.Name="Причина списания"/>
+                <Button Grid.Column="2" Content="Открыть файл…" Click="ImportRows"/>
+              </Grid>
+              <TextBlock Grid.Row="1" Classes="caption" x:Name="Hint"/>
+              <TextBox Grid.Row="2" x:Name="Rows" Height="130" AcceptsReturn="True" AutomationProperties.Name="Строки документа"/>
+              <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="12">
+                <Button Content="Проверить документ" Click="Prepare" AutomationProperties.AutomationId="Preview"/>
+                <TextBlock x:Name="DraftInfo" VerticalAlignment="Center"/>
+              </StackPanel>
+              <ListBox x:Name="Preview" Grid.Row="4" AutomationProperties.Name="Предпросмотр документа"/>
+              <Button Grid.Row="5" x:Name="PostButton" Content="Провести документ" Click="Post" IsEnabled="False" Classes="primary"/>
+            </Grid>
+          </TabItem>
+          <TabItem Header="Сверка документов">
+            <Grid RowDefinitions="Auto,Auto,*" Margin="0,14,0,0" RowSpacing="12">
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <TextBox x:Name="DocumentId" PlaceholderText="UUID документа" AutomationProperties.Name="Номер документа"/>
+                <Button Grid.Column="1" Content="Проверить документ" Click="Inspect"/>
+                <Button Grid.Column="2" Content="Ставки НДС" Click="Vat"/>
+              </Grid>
+              <TextBlock Grid.Row="1" Classes="heading" x:Name="DocumentInfo" TextWrapping="Wrap"/>
+              <ListBox Grid.Row="2" x:Name="AuditRows" AutomationProperties.Name="Результат сверки документа"/>
+            </Grid>
+          </TabItem>
+        </TabControl>
+      </Grid>
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+      <TextBlock x:Name="StatusLine" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="StatusLine"/>
+      <Button Grid.Column="1" x:Name="CancelWork" IsVisible="False" Content="Прервать ожидание" Click="Cancel"/>
+    </Grid>
+  </Grid>
+</Window>

@@ -24,6 +24,10 @@ public partial class StockWindow
             return;
         }
 
+        if (!await EnsureAgeAsync(basket, session, cache))
+        {
+            return;
+        }
         SetBusy(true);
         using var operation = TimedOperation();
         var marked = basket.Lines.Any(line => line.Product.RequiresEgaisMark);
@@ -46,6 +50,7 @@ public partial class StockWindow
         {
             BasketMessage.Text = problem.Error switch
             {
+                CashPaymentError.AgeVerificationRequired => "Требуется новая проверка возраста. Если каталог изменился, добавьте товар заново.",
                 CashPaymentError.CardPaymentPending => "Сначала завершите предыдущую оплату. Проверьте также резерв бонусов.",
                 CashPaymentError.CatalogChanged => "Каталог заменён. Соберите корзину заново.",
                 CashPaymentError.MarkingVerificationRequired => MarkingPaymentUnavailable,

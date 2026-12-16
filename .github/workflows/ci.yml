@@ -32,6 +32,12 @@ jobs:
       - run: dotnet test Retail.slnx -c Release --no-build
       - run: dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- register .local/ci-register 300
 
+  operations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 -B -m unittest discover -s tools/operations -v
+
   journal:
     runs-on: ubuntu-latest
     services:
@@ -120,6 +126,10 @@ jobs:
             exit 1
           fi
           if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- commercial http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- reception http://127.0.0.1:5080; then
             cat journal.log
             exit 1
           fi

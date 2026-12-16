@@ -58,6 +58,12 @@ if (args is ["commercial", var commercialEndpoint] && Uri.TryCreate(commercialEn
     return 0;
 }
 
+if (args is ["reception", var receptionEndpoint] && Uri.TryCreate(receptionEndpoint, UriKind.Absolute, out var receptionAddress))
+{
+    await ReceptionScenario.RunAsync(receptionAddress);
+    return 0;
+}
+
 if (args is ["returns", var returnsEndpoint] && Uri.TryCreate(returnsEndpoint, UriKind.Absolute, out var returnsAddress))
 {
     await ReturnScenario.RunAsync(returnsAddress);
@@ -186,6 +192,7 @@ Console.Error.WriteLine("""
       register-load <address> <data-directory>
       server <address> <write-count> <concurrency>
       inventory <address>
+      reception <address>
       access <address>
       directory <address>
       catalog <address>

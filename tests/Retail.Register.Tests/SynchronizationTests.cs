@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Retail.Register.Tests;
 
-public sealed class SynchronizationTests : IDisposable
+public sealed partial class SynchronizationTests : IDisposable
 {
     private const string Address = "http://127.0.0.1:5080";
     private const string Barcode = "2000000000123";
@@ -125,6 +125,7 @@ public sealed class SynchronizationTests : IDisposable
         public readonly string Warehouse = Guid.CreateVersion7().ToString();
         public readonly string PriceType = Guid.CreateVersion7().ToString();
         public string Epoch = Guid.NewGuid().ToString();
+        public bool Alcohol;
         public string ProductName = "Test product";
         public long Revision = 1;
         public int BadStock;
@@ -193,7 +194,7 @@ public sealed class SynchronizationTests : IDisposable
             else if (request.AfterRevision < 5)
             {
                 reply.NextRevision = 5;
-                reply.Changes.Add(new CatalogChange { Product = new ProductDetails { Id = _product, Name = ProductName, PrimaryBarcode = Barcode } });
+                reply.Changes.Add(new CatalogChange { Product = new ProductDetails { Id = _product, Name = ProductName, EgaisAlcohol = Alcohol, PrimaryBarcode = Barcode } });
                 reply.Changes.Add(new CatalogChange
                 {
                     Barcode = new CatalogBarcode { ProductId = _product, Barcode = new ProductBarcode { Value = Barcode } }

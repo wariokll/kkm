@@ -1,0 +1,22 @@
+[Unit]
+Description=Encrypted logical backup of Retail PostgreSQL
+After=network-online.target postgresql.service
+Wants=network-online.target
+ConditionPathExists=/etc/retail/backup.env
+ConditionPathExists=/etc/retail/pgpass
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=retail-backup
+WorkingDirectory=/var/lib/retail-backup
+EnvironmentFile=/etc/retail/backup.env
+LoadCredential=pgpass:/etc/retail/pgpass
+Environment=PGPASSFILE=%d/pgpass
+ExecStart=/usr/bin/python3 /opt/retail/tools/retail_ops.py backup ${PGDATABASE} ${AGE_RECIPIENT} /var/lib/retail-backup
+TimeoutStartSec=130min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

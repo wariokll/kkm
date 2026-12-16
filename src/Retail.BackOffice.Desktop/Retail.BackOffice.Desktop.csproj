@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
+    <Protobuf Include="../../contracts/access.proto;../../contracts/inventory.proto;../../contracts/reception.proto"
+              ProtoRoot="../../contracts" GrpcServices="Client" />
+    <Compile Include="../Shared/RegisterLinePricing.cs" Link="RegisterLinePricing.cs" />
+    <InternalsVisibleTo Include="Retail.BackOffice.Desktop.Tests" />
+  </ItemGroup>
+</Project>

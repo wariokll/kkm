@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Npgsql" />
+    <ProjectReference Include="../../src/Retail.Register/Retail.Register.csproj" />
+    <Compile Include="../../src/Shared/RegisterLinePricing.cs" Link="RegisterLinePricing.cs" />
+    <InternalsVisibleTo Include="Retail.BackOffice.Tests" />
+  </ItemGroup>
+</Project>

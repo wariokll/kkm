@@ -16,7 +16,7 @@ internal static class EgaisInboxScenario
 
     public static async Task RunAsync(Uri address, int emulatorPort)
     {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var limit = ScenarioBudget.Start(90);
         var token = limit.Token;
         var fixture = new UtmEmulator();
         await using var application = fixture.CreateHost(emulatorPort);
@@ -1080,6 +1080,7 @@ internal static class EgaisInboxScenario
                 var date = new DateOnly(2030, 1, 1);
                 var unscanned = new SaleBasket(cache, register.Origin, priceType, date, warehouse);
                 unscanned.AddProduct(product, 1000);
+                unscanned.CheckAgeDocument(register.User, true);
                 var postsBefore = fixture.Cheques.Count;
                 await RequireCashError(register.SaveEgaisCashSaleAsync(cache, unscanned, warehouse, 15000, device, Connection, token),
                     CashPaymentError.EgaisMissingMarks);
@@ -1087,6 +1088,10 @@ internal static class EgaisInboxScenario
                 var basket = new SaleBasket(cache, register.Origin, priceType, date, warehouse);
                 Require((await register.ScanEgaisMarkAsync(basket, UtmEmulator.CashChequeMark, token)).Status == EgaisMarkStatus.Available,
                     "the cash fixture scans a remaining bottle");
+                await RequireCashError(register.SaveEgaisCashSaleAsync(cache, basket, warehouse, 15000, device, Connection, token),
+                    CashPaymentError.AgeVerificationRequired);
+                Require(!cache.HasPendingEgaisSale() && fixture.Cheques.Count == postsBefore, "age check precedes UTM");
+                await basket.CheckMaxAgeAsync(register.User, new MaxAgeEmulator(), "TEST:18+", token);
                 await RequireCashError(register.SaveEgaisCashSaleAsync(cache, basket, warehouse, 15000, device, Connection, token),
                     CashPaymentError.EgaisRejected);
                 Require(!cache.HasPendingEgaisSale() && cache.FindCashReceipt(basket.ReceiptId) is null && await Check(UtmEmulator.CashChequeMark)
@@ -1096,6 +1101,7 @@ internal static class EgaisInboxScenario
                 cache.HoldBasket(basket, warehouse, register.User);
                 var held = cache.ListHeldBaskets(register.Origin, register.User).Single();
                 basket = cache.OpenHeldBasket(register.Origin, register.User, held.Id, held.Revision, date);
+                basket.CheckAgeDocument(register.User, true);
                 using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
                 var interrupted = register.SaveEgaisCashSaleAsync(cache, basket, warehouse, 20000, device, Connection, cancel.Token);
                 try
@@ -1167,6 +1173,7 @@ internal static class EgaisInboxScenario
                 cache.HoldBasket(cancelledBasket, warehouse, reopened.User);
                 var heldForCancellation = cache.ListHeldBaskets(reopened.Origin, reopened.User).Single();
                 cancelledBasket = cache.OpenHeldBasket(reopened.Origin, reopened.User, heldForCancellation.Id, heldForCancellation.Revision, date);
+                cancelledBasket.CheckAgeDocument(reopened.User, true);
                 var toCancel = await reopened.SaveEgaisCashSaleAsync(cache, cancelledBasket, warehouse, 15000, device, Connection, token);
                 var next = await device.GetNextEgaisDocumentAsync(token);
                 using var stopCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -1220,6 +1227,7 @@ internal static class EgaisInboxScenario
 
                 var uncertain = new SaleBasket(cache, reopened.Origin, priceType, date, warehouse);
                 await reopened.ScanEgaisMarkAsync(uncertain, UtmEmulator.UncertainCashChequeMark, token);
+                uncertain.CheckAgeDocument(reopened.User, true);
                 await RequireCashError(reopened.SaveEgaisCashSaleAsync(cache, uncertain, warehouse, 15000, device, Connection, token),
                     CashPaymentError.EgaisOutcomeUnknown);
                 await RequireCashError(reopened.RecoverEgaisCashSaleAsync(new StockCache(file), token), CashPaymentError.EgaisOutcomeUnknown);
@@ -1393,6 +1401,7 @@ internal static class EgaisInboxScenario
                 var basket = new SaleBasket(cache, register.Origin, priceType, new DateOnly(2030, 1, 1), warehouse);
                 Require((await register.ScanEgaisMarkAsync(basket, code, token)).Status == EgaisMarkStatus.Available,
                     "the card fixture scans a remaining bottle");
+                basket.CheckAgeDocument(register.User, true);
                 return basket;
             }
 
@@ -1550,6 +1559,7 @@ internal static class EgaisInboxScenario
                 {
                     var basket = new SaleBasket(cache, session.Origin, priceType, new DateOnly(2030, 1, 1), warehouse);
                     Require((await session.ScanEgaisMarkAsync(basket, code, token)).Status == EgaisMarkStatus.Available, "scan a card refund fixture mark");
+                    basket.CheckAgeDocument(session.User, true);
                     var paid = await session.PayEgaisByCardAsync(cache, basket, warehouse, device, terminal, Connection, token);
                     Require(paid is { Status: CardPaymentStatus.Approved, Receipt: not null }, "the card payment is approved");
                     return paid.Receipt!;
@@ -1766,6 +1776,7 @@ internal static class EgaisInboxScenario
                     Require((await register.ScanEgaisMarkAsync(draft, mark, token)).Status == EgaisMarkStatus.Available, "scan a mixed checkout mark");
                     draft.AddProduct(bread.Id, 1000);
                     draft.SetBonusCard(await ReadCard());
+                    draft.CheckAgeDocument(register.User, true);
                     return draft;
                 }
 

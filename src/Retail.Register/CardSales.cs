@@ -39,10 +39,11 @@ public sealed partial class StockCache
             }
 
             var known = existing ?? pending?.Receipt;
+            var ageCheck = known?.AgeVerification;
             if (known is null)
             {
                 RequireNoPendingEgaisPayment(connection, transaction);
-                RequireCurrentSaleCatalog(connection, transaction, basket);
+                ageCheck = RequireCurrentSaleCatalog(connection, transaction, basket, cashier.Id);
             }
             var shift = known?.ShiftId ?? (await fiscal.GetOpenShiftForPaymentAsync(token).ConfigureAwait(false)
                 ?? throw new FiscalShiftException(FiscalShiftError.NoOpenShift)).Id;
@@ -50,7 +51,7 @@ public sealed partial class StockCache
             receipt = new CashReceipt(basket.ReceiptId, ReadRegisterId(connection, transaction), basket.Origin, basket.CatalogEpoch,
                 warehouseId, basket.PriceTypeId, cashier.Id, cashier.Login, known?.CreatedAt ?? DateTimeOffset.UtcNow,
                 basket.Lines.ToArray(), basket.TotalKopecks, basket.VatKopecks, 0, 0, shift, BonusCard: basket.BonusCard,
-                TerminalOperationId: operation);
+                TerminalOperationId: operation, AgeVerification: ageCheck);
             var body = JsonSerializer.SerializeToUtf8Bytes(receipt);
             if (known is not null && !body.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(known)))
             {

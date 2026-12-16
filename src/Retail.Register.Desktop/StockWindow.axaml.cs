@@ -577,7 +577,7 @@ public partial class StockWindow : Window
     private StockCache OpenCache()
     {
         var directory = Directory.CreateDirectory(RegisterDataPath());
-        return new StockCache(Path.Combine(directory.FullName, _usesPoscenter ? "stock-poscenter.db" : "stock-cache.db"));
+        return new StockCache(Path.Combine(directory.FullName, _usesPoscenter ? "stock-poscenter.db" : "stock-cache.db"), AgeRestrictedGroups());
     }
 
     internal static string RegisterDataPath() => Environment.GetEnvironmentVariable("RETAIL_REGISTER_DATA")

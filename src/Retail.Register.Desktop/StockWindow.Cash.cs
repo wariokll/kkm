@@ -70,6 +70,10 @@ public partial class StockWindow
             return;
         }
 
+        if (!await EnsureAgeAsync(basket, session, cache))
+        {
+            return;
+        }
         SetBusy(true);
         using var operation = TimedOperation();
         var marked = basket.Lines.Any(line => line.Product.RequiresEgaisMark);
@@ -106,6 +110,7 @@ public partial class StockWindow
 
             BasketMessage.Text = problem.Error switch
             {
+                CashPaymentError.AgeVerificationRequired => "Требуется новая проверка возраста. Если каталог изменился, добавьте товар заново.",
                 CashPaymentError.InsufficientCash => bonus == 0 ? $"Получено меньше итога {FormatMoney(cashDue)}."
                     : $"К оплате наличными {FormatMoney(cashDue)}.",
                 CashPaymentError.EmptyBasket => "Добавьте товар в корзину.",

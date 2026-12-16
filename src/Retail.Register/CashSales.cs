@@ -21,7 +21,9 @@ public sealed record CashReceipt(Guid Id, Guid RegisterId, string Origin, string
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? OriginalTerminalOperationId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CashEgaisSale? EgaisSale = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? EgaisTerminalOperationId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CashMarkingAuthorization? Marking = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CashMarkingAuthorization? Marking = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgeCheck? AgeVerification = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IncludeCashPricing = false)
 {
     [JsonIgnore]
     public long BonusPaymentKopecks => Lines.Sum(line => line.BonusPaymentKopecks);
@@ -93,7 +95,7 @@ public sealed record CashReceipt(Guid Id, Guid RegisterId, string Origin, string
                 }));
             }
         }
-        if (EgaisSale is not null || BonusCard is not null || TerminalOperationId.HasValue
+        if (IncludeCashPricing || EgaisSale is not null || BonusCard is not null || TerminalOperationId.HasValue
             || Lines.Any(line => line.MarkingCodes is { Count: > 0 } || line.Price.DiscountBasisPoints > 0))
         {
             request.Pricing = new RegisterSalePricing { PriceTypeId = PriceTypeId };
@@ -181,7 +183,8 @@ public enum CashPaymentError
     EgaisCancellationUnavailable,
     MarkingVerificationRequired,
     MarkingCashOnly,
-    MarkedReceiptCancelled
+    MarkedReceiptCancelled,
+    AgeVerificationRequired
 }
 
 public sealed class CashPaymentException(CashPaymentError error) : Exception(error.ToString())
@@ -277,10 +280,11 @@ public sealed partial class StockCache
             throw new CashPaymentException(CashPaymentError.CardPaymentPending);
         }
         var existing = ReadCashReceipt(connection, transaction, basket.ReceiptId);
+        var ageCheck = existing?.AgeVerification;
         if (existing is null)
         {
             RequireNoPendingEgaisPayment(connection, transaction);
-            RequireCurrentSaleCatalog(connection, transaction, basket);
+            ageCheck = RequireCurrentSaleCatalog(connection, transaction, basket, cashier.Id);
         }
         Guid? shiftId = existing is null
             ? (await device.GetOpenShiftForPaymentAsync(token).ConfigureAwait(false)
@@ -291,7 +295,8 @@ public sealed partial class StockCache
         var receipt = new CashReceipt(basket.ReceiptId, registerId, basket.Origin, basket.CatalogEpoch,
             warehouseId, basket.PriceTypeId, cashier.Id, cashier.Login, existing?.CreatedAt ?? DateTimeOffset.UtcNow,
             lines, total, basket.VatKopecks, cashReceivedKopecks, cashReceivedKopecks - cashTotal, shiftId,
-            BonusCard: basket.BonusCard, BonusReservationId: bonusReservation);
+            BonusCard: basket.BonusCard, BonusReservationId: bonusReservation, AgeVerification: ageCheck,
+            IncludeCashPricing: existing?.IncludeCashPricing ?? true);
         var json = JsonSerializer.SerializeToUtf8Bytes(receipt);
 
         if (existing is not null)
@@ -327,7 +332,7 @@ public sealed partial class StockCache
         }
     }
 
-    private static void RequireCurrentSaleCatalog(SqliteConnection connection, SqliteTransaction transaction, SaleBasket basket,
+    private AgeCheck? RequireCurrentSaleCatalog(SqliteConnection connection, SqliteTransaction transaction, SaleBasket basket, string cashierId,
         bool permitEgais = false, bool permitMarking = false)
     {
         var catalog = ReadCatalogCursor(connection, transaction, basket.Origin);
@@ -339,9 +344,11 @@ public sealed partial class StockCache
         {
             throw new CashPaymentException(CashPaymentError.MarkingVerificationRequired);
         }
+        var restricted = basket.RequiresAgeCheck;
         foreach (var line in basket.Lines)
         {
             var product = ReadCatalogProduct(connection, transaction, basket.Origin, line.Product.Id, byBarcode: false);
+            restricted |= product is not null && (SaleBasket.IsAlcohol(product) || IsAgeRestrictedGroup(product.MarkingGroupId));
             if (!permitMarking && product is { MarkingGroupId: > 0 })
             {
                 throw new CashPaymentException(CashPaymentError.MarkingVerificationRequired);
@@ -355,6 +362,12 @@ public sealed partial class StockCache
         {
             throw new CashPaymentException(CashPaymentError.MarkingVerificationRequired);
         }
+        if (!restricted)
+        {
+            return null;
+        }
+        return basket.RequireAgeCheck(ReadAgeCheck(connection, transaction, basket.Origin, basket.ReceiptId),
+            cashierId, restricted, DateTimeOffset.UtcNow);
     }
 
     private static BasketLine[] AllocateBonusPayment(IReadOnlyCollection<BasketLine> lines, long total, long bonus,

@@ -23,7 +23,7 @@ public sealed partial class StockCache
         }
 
         RequireNoPendingEgaisPayment(connection, transaction);
-        RequireCurrentSaleCatalog(connection, transaction, basket);
+        RequireCurrentSaleCatalog(connection, transaction, basket, cashier);
 
         var id = Guid.CreateVersion7();
         using var insert = CashSaleCommand(connection, transaction, """

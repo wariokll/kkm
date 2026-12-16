@@ -99,7 +99,7 @@ public sealed partial class StockCache
         if (pending is null)
         {
             RequireNoPendingEgaisPayment(connection, transaction);
-            RequireCurrentSaleCatalog(connection, transaction, basket, permitEgais: true);
+            var ageCheck = RequireCurrentSaleCatalog(connection, transaction, basket, session.User.Id, permitEgais: true);
             var eligible = CheckCashEgaisBasket(connection, transaction, basket);
             var bonusLimit = basket.Lines.Where(line => eligible.Contains(line.Product.Id)).Sum(line => line.TotalKopecks);
             if (bonus > bonusLimit)
@@ -107,7 +107,7 @@ public sealed partial class StockCache
                 throw new CashPaymentException(CashPaymentError.InvalidBonusPayment);
             }
             var lines = AllocateBonusPayment(basket.Lines, bonusLimit, bonus, eligible);
-            await SaveEgaisPaymentIntentAsync(connection, transaction, session, basket, warehouse, lines, received, bonus, card, device, utm, token)
+            await SaveEgaisPaymentIntentAsync(connection, transaction, session, basket, warehouse, lines, received, bonus, card, device, utm, ageCheck, token)
                 .ConfigureAwait(false);
         }
         else
@@ -242,7 +242,7 @@ public sealed partial class StockCache
 
     private static async Task SaveEgaisPaymentIntentAsync(SqliteConnection connection, SqliteTransaction transaction, RegisterSession session,
         SaleBasket basket, string warehouse, BasketLine[] lines, long received, long bonus, bool card, IEgaisFiscalDevice device,
-        string utm, CancellationToken token)
+        string utm, AgeCheck? ageCheck, CancellationToken token)
     {
         RequireFreeEgaisFiscalSlot(connection, transaction);
         var fiscal = await device.GetNextEgaisDocumentAsync(token).ConfigureAwait(false);
@@ -251,7 +251,7 @@ public sealed partial class StockCache
             basket.TotalKopecks, basket.VatKopecks, received, card ? 0 : received - (basket.TotalKopecks - bonus), fiscal.ShiftId,
             BonusCard: basket.BonusCard, BonusReservationId: bonus > 0 ? Guid.CreateVersion7() : null,
             TerminalOperationId: card ? Guid.CreateVersion7() : null,
-            EgaisSale: new CashEgaisSale(Guid.CreateVersion7(), fiscal));
+            EgaisSale: new CashEgaisSale(Guid.CreateVersion7(), fiscal), AgeVerification: ageCheck);
         using var start = CashSaleCommand(connection, transaction, """
             INSERT INTO pending_egais_sale(singleton, receipt_id, shift_id, connection, held_revision, receipt)
             SELECT 1, $id, $shift, $utm, $revision, $receipt

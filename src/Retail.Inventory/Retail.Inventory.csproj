@@ -7,6 +7,7 @@
     <PackageReference Include="Npgsql" />
     <ProjectReference Include="../Retail.Audit/Retail.Audit.csproj" />
     <Protobuf Include="../../contracts/inventory.proto" GrpcServices="Server" />
+    <Protobuf Include="../../contracts/reception.proto" GrpcServices="Server" />
     <Compile Include="../Shared/RegisterLinePricing.cs" Link="RegisterLinePricing.cs" />
     <Compile Include="../Shared/MarkingDataMatrix.cs" Link="MarkingDataMatrix.cs" />
     <Compile Include="../Shared/SyncChecksum.cs" Link="SyncChecksum.cs" />

@@ -23,7 +23,7 @@ internal static class MarkingReceiptScenario
 
     public static async Task RunAsync(Uri address, int gisPort, int piotPort)
     {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(50));
+        using var limit = ScenarioBudget.Start(50);
         var token = limit.Token;
         using var channel = GrpcChannel.ForAddress(address);
         var admin = await BenchmarkAccess.AdminAsync(channel, address, token);

@@ -1,15 +1,19 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Retail.Audit/Retail.Audit.csproj" />
+    <Project Path="src/Retail.BackOffice.Desktop/Retail.BackOffice.Desktop.csproj" />
     <Project Path="src/Retail.Inventory/Retail.Inventory.csproj" />
     <Project Path="src/Retail.Register/Retail.Register.csproj" />
     <Project Path="src/Retail.Register.Desktop/Retail.Register.Desktop.csproj" />
     <Project Path="src/Retail.Server/Retail.Server.csproj" />
   </Folder>
   <Folder Name="/tools/">
+    <Project Path="tools/Retail.BackOffice/Retail.BackOffice.csproj" />
     <Project Path="tools/Retail.Benchmarks/Retail.Benchmarks.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Retail.BackOffice.Desktop.Tests/Retail.BackOffice.Desktop.Tests.csproj" />
+    <Project Path="tests/Retail.BackOffice.Tests/Retail.BackOffice.Tests.csproj" />
     <Project Path="tests/Retail.Register.Tests/Retail.Register.Tests.csproj" />
   </Folder>
 </Solution>

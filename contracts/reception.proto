@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package retail.reception.v1;
+option csharp_namespace = "Retail.Reception.V1";
+
+service ReceptionDesk {
+  rpc ListReceipts(ListReceiptsRequest) returns (ListReceiptsReply);
+  rpc GetReceipt(GetReceiptRequest) returns (ReceptionRecord);
+  rpc SubmitInvoice(SubmitInvoiceRequest) returns (ReceptionRecord);
+  rpc MapSupplierProduct(MapSupplierProductRequest) returns (MapSupplierProductRequest);
+  rpc PostInvoice(PostInvoiceRequest) returns (ReceptionRecord);
+}
+
+message ListReceiptsRequest {
+  uint64 after_position = 1;
+  int32 page_size = 2;
+}
+
+message ListReceiptsReply {
+  repeated ReceptionRecord receipts = 1;
+  uint64 next_position = 2;
+  bool has_more = 3;
+}
+
+message GetReceiptRequest { string id = 1; }
+
+enum RegulatorySystem {
+  REGULATORY_SYSTEM_UNSPECIFIED = 0;
+  REGULATORY_SYSTEM_EGAIS = 1;
+  REGULATORY_SYSTEM_MARKING = 2;
+  REGULATORY_SYSTEM_MERCURY = 3;
+}
+
+message InvoiceLine {
+  string supplier_sku = 1;
+  int64 quantity_milli = 2;
+  int64 unit_cost_kopecks = 3;
+  string expiration_date = 4;
+  repeated RegulatorySystem regulatory_systems = 5;
+}
+
+message SubmitInvoiceRequest {
+  string id = 1;
+  string supplier_reference = 2;
+  string supplier_document_number = 3;
+  string warehouse_id = 4;
+  repeated InvoiceLine lines = 5;
+  string supplier_id = 6;
+  bool simulation = 7;
+}
+
+message MapSupplierProductRequest {
+  string supplier_id = 1;
+  string supplier_sku = 2;
+  string product_id = 3;
+}
+
+message PostInvoiceRequest { string id = 1; }
+
+message ReceptionRecord {
+  string id = 1;
+  string supplier_reference = 2;
+  string supplier_document_number = 3;
+  string warehouse_id = 4;
+  string stock_document_id = 5;
+  string status = 6;
+  string edo_status = 7;
+  string mercury_status = 8;
+  bool simulation = 9;
+  repeated InvoiceLine lines = 10;
+  string egais_status = 11;
+  string marking_status = 12;
+  string supplier_id = 13;
+  uint64 position = 14;
+  map<string, string> product_ids = 15;
+}

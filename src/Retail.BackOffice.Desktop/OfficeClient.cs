@@ -1,0 +1,142 @@
+using Grpc.Core;
+using Grpc.Net.Client;
+using Retail.Access.V1;
+using Retail.Inventory.V1;
+using Retail.Reception.V1;
+
+namespace Retail.BackOffice.Desktop;
+
+internal sealed record OfficeRights(bool Clerk, bool Accountant)
+{
+    internal static OfficeRights For(IEnumerable<string> roles) =>
+        new(roles.Any(r => r is "stock_clerk" or "admin"), roles.Any(r => r is "accountant" or "admin"));
+}
+
+internal sealed class OfficeClient : IAsyncDisposable
+{
+    private readonly GrpcChannel channel;
+    private readonly Accounts.AccountsClient accounts;
+    internal readonly Stock.StockClient StockApi;
+    internal readonly Commercial.CommercialClient Pricing;
+    internal readonly ReceptionDesk.ReceptionDeskClient Reception;
+    private Metadata? token;
+    internal User User { get; private set; } = new();
+    internal OfficeRights Rights => OfficeRights.For(User.Roles);
+    internal CallOptions Call => new(token, DateTime.UtcNow.AddSeconds(15), operation);
+    private CancellationToken operation;
+    internal void SetToken(CancellationToken current) => operation = current;
+
+    internal static Uri ValidateEndpoint(string server)
+    {
+        if (!Uri.TryCreate(server, UriKind.Absolute, out var uri)
+            || uri.UserInfo.Length != 0 || uri.AbsolutePath != "/" || uri.Query != "" || uri.Fragment != ""
+            || !(uri.Scheme == "https" || uri.Scheme == "http" && uri.IsLoopback))
+            throw new FormatException("Используйте HTTPS. HTTP допустим только для локального сервера.");
+        return uri;
+    }
+
+    internal OfficeClient(string server)
+    {
+        channel = GrpcChannel.ForAddress(ValidateEndpoint(server), new GrpcChannelOptions
+        {
+            HttpHandler = new SocketsHttpHandler { AllowAutoRedirect = false }
+        });
+        accounts = new(channel);
+        StockApi = new(channel);
+        Pricing = new(channel);
+        Reception = new(channel);
+    }
+
+    internal async Task LoginAsync(string login, string password)
+    {
+        var session = await accounts.LoginAsync(new LoginRequest { Login = login, Password = password }, Call);
+        token = new Metadata { { "authorization", "Bearer " + session.Token } };
+        User = session.User;
+        if (!Rights.Clerk && !Rights.Accountant)
+            throw new FormatException("Нет доступа к АРМ. Нужна роль товароведа или бухгалтера.");
+    }
+
+    internal async Task CheckSessionAsync()
+    {
+        var current = await accounts.GetCurrentUserAsync(new(), Call);
+        if (current.Id != User.Id || OfficeRights.For(current.Roles) != Rights)
+            throw new RpcException(new Status(StatusCode.Unauthenticated, "Role changed"));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (token != null)
+                await accounts.LogoutAsync(new(), token, deadline: DateTime.UtcNow.AddSeconds(2));
+        }
+        catch (RpcException) { /* The token is not retained locally, even if the server is unreachable. */ }
+        finally { token = null; channel.Dispose(); }
+    }
+
+    internal async Task<StockItem[]> StockAsync(string warehouse)
+    {
+        var request = new SyncStockRequest { WarehouseId = warehouse, PageSize = 200 };
+        var rows = new Dictionary<string, StockItem>();
+        while (true)
+        {
+            var page = await StockApi.SyncStockAsync(request, Call);
+            if (page.ResetRequired || page.HasMore && page.NextRevision <= request.AfterRevision)
+                throw new FormatException("Снимок устарел. Повторите загрузку остатков.");
+            foreach (var row in page.Items) rows[row.ProductId] = row;
+            if (!page.HasMore) return rows.Values.OrderBy(r => r.Name).ToArray();
+            request.AfterRevision = page.NextRevision;
+            request.CacheEpoch = page.CacheEpoch;
+        }
+    }
+
+    internal async Task<ReceptionRecord[]> ReceiptsAsync(string warehouse)
+    {
+        var request = new ListReceiptsRequest { PageSize = 30 };
+        List<ReceptionRecord> rows = [];
+        while (true)
+        {
+            var page = await Reception.ListReceiptsAsync(request, Call);
+            rows.AddRange(page.Receipts.Where(r => r.WarehouseId == warehouse));
+            if (!page.HasMore) return rows.OrderBy(r => r.Status == "posted").ToArray();
+            if (page.NextPosition <= request.AfterPosition) throw new FormatException("Не удалось обновить журнал приёмки.");
+            request.AfterPosition = page.NextPosition;
+        }
+    }
+
+    internal async Task<Draft> PrepareAsync(DraftInput input)
+    {
+        if (!Rights.Clerk) throw new FormatException("Только товаровед может проводить документы.");
+        if (input.Kind == Operation.Revalue && input.PriceType == "")
+            throw new FormatException("Выберите тип цены.");
+        if (input.Kind == Operation.WriteOff && string.IsNullOrWhiteSpace(input.Reason))
+            throw new FormatException("Укажите причину списания.");
+        var draft = new Draft(input);
+        foreach (var row in Scan.Read(input.Rows, input.Kind))
+        {
+            var product = await StockApi.FindProductByBarcodeAsync(new() { Barcode = row.Barcode }, Call);
+            var snapshot = input.Kind == Operation.Count
+                ? await StockApi.GetInventorySnapshotAsync(new() { WarehouseId = input.Warehouse, ProductId = product.Id }, Call)
+                : null;
+            var price = input.Kind == Operation.Revalue ? (await Pricing.GetProductPriceAsync(new()
+            {
+                ProductId = product.Id, PriceTypeId = input.PriceType, AsOf = draft.Revalue.EffectiveFrom
+            }, Call)).Price : null;
+            draft.Add(row, product, snapshot, price);
+        }
+        return draft;
+    }
+
+    internal async Task<DocumentReply> PostAsync(Draft draft)
+    {
+        if (!Rights.Clerk) throw new FormatException("Только товаровед может проводить документы.");
+        return draft.Input.Kind switch
+        {
+            Operation.Count => await StockApi.PostInventoryCountAsync(draft.Count, Call),
+            Operation.Receipt => await StockApi.PostReceiptAsync(draft.Receipt, Call),
+            Operation.WriteOff => await StockApi.PostWriteOffAsync(draft.WriteOff, Call),
+            Operation.Revalue => await Pricing.PostRevaluationAsync(draft.Revalue, Call),
+            _ => throw new FormatException("Выберите операцию.")
+        };
+    }
+}

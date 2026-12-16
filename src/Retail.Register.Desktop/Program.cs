@@ -16,11 +16,12 @@ internal static class Program
             try
             {
                 var fiscal = FiscalConfiguration.Read();
-                var status = fiscal.Create(StockWindow.RegisterDataPath()).ReadStatusAsync(CancellationToken.None).GetAwaiter().GetResult();
+                var directory = Directory.CreateDirectory(StockWindow.RegisterDataPath());
+                var status = fiscal.Create(directory.FullName).ReadStatusAsync(CancellationToken.None).GetAwaiter().GetResult();
                 Console.WriteLine(JsonSerializer.Serialize(status));
                 return 0;
             }
-            catch (Exception problem) when (problem is IOException or Microsoft.Data.Sqlite.SqliteException)
+            catch (Exception problem) when (problem is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
             {
                 Console.Error.WriteLine(problem.Message);
                 return 1;

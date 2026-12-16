@@ -18,6 +18,7 @@ public static class InventoryEndpoints
     {
         await endpoints.ServiceProvider.GetRequiredService<PostgresInventory>().InitializeAsync();
         endpoints.MapGrpcService<StockService>();
+        endpoints.MapGrpcService<ReceptionService>();
         endpoints.MapGrpcService<CommercialService>();
         endpoints.MapGrpcService<LoyaltyService>();
     }

@@ -98,6 +98,7 @@ internal sealed partial class PostgresInventory(NpgsqlDataSource dataSource, Pos
         await InitializeMarkingWriteOffsAsync(transaction);
         await InitializeMarkingReceiptsAsync(transaction);
         await InitializeMarkingReceiptBatchesAsync(transaction);
+        await InitializeReceptionAsync(transaction);
         return true;
     }, CancellationToken.None);
 

@@ -1,0 +1,27 @@
+[Unit]
+Description=Retail inventory and register gRPC server
+After=network-online.target postgresql.service
+Wants=network-online.target
+ConditionPathExists=/etc/retail/server.env
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=retail
+WorkingDirectory=/var/lib/retail
+EnvironmentFile=/etc/retail/server.env
+Environment=HOME=/var/lib/retail
+Environment=DOTNET_BUNDLE_EXTRACT_BASE_DIR=/var/lib/retail/bundle
+ExecStart=/opt/retail/Retail.Server/Retail.Server
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=45
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

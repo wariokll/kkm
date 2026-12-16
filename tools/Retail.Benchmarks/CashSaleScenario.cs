@@ -15,7 +15,7 @@ internal static class CashSaleScenario
 
     public static async Task RunAsync(Uri address)
     {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var limit = ScenarioBudget.Start(60);
         var token = limit.Token;
         using var channel = GrpcChannel.ForAddress(address);
         var admin = await BenchmarkAccess.AdminAsync(channel, address, token);

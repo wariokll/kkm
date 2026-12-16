@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Retail backup at 02:15 local time
+
+[Timer]
+OnCalendar=*-*-* 02:15:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

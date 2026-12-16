@@ -152,10 +152,11 @@ public sealed partial class StockCache
         }
 
         RequireNoPendingEgaisPayment(connection, transaction);
-        RequireCurrentSaleCatalog(connection, transaction, basket, permitMarking: true);
+        var ageCheck = RequireCurrentSaleCatalog(connection, transaction, basket, session.User.Id, permitMarking: true);
         var receipt = new CashReceipt(basket.ReceiptId, ReadRegisterId(connection, transaction), basket.Origin,
             basket.CatalogEpoch, warehouse, basket.PriceTypeId, session.User.Id, session.User.Login, DateTimeOffset.UtcNow,
-            basket.Lines.ToArray(), basket.TotalKopecks, basket.VatKopecks, received, received - basket.TotalKopecks, shift.Id);
+            basket.Lines.ToArray(), basket.TotalKopecks, basket.VatKopecks, received, received - basket.TotalKopecks, shift.Id,
+            AgeVerification: ageCheck);
         var intent = new MarkedCashIntent(receipt, shift.DeviceId);
         using var insert = CashSaleCommand(connection, transaction, """
             INSERT INTO pending_marking_cash_sale(receipt_id, shift_id, intent)

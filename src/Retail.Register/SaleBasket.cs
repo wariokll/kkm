@@ -50,7 +50,7 @@ public sealed class BasketException(BasketError error) : Exception(error.ToStrin
     public BasketError Error { get; } = error;
 }
 
-public sealed class SaleBasket
+public sealed partial class SaleBasket
 {
     private const int MaxProducts = 100;
     private const long MaxQuantityMilli = 1_000_000_000_000;
@@ -174,6 +174,7 @@ public sealed class SaleBasket
         if (selection != BonusCard)
         {
             SaveHeldSnapshot(_lines, selection);
+            ResetAgeCheck();
             BonusCard = selection;
         }
     }
@@ -213,6 +214,7 @@ public sealed class SaleBasket
             _cache.CancelHeldBasket(Origin, held.CashierId, ReceiptId, held.Revision);
             Held = null;
         }
+        ResetAgeCheck();
         _lines.Clear();
         BonusCard = null;
         ReceiptId = Guid.CreateVersion7();
@@ -340,6 +342,7 @@ public sealed class SaleBasket
     private void ApplyLines(List<BasketLine> lines, string epoch)
     {
         SaveHeldSnapshot(lines, BonusCard);
+        ResetAgeCheck();
         _lines.Clear();
         _lines.AddRange(lines);
         CatalogEpoch = epoch;
