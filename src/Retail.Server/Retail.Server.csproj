@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <PackageReference Include="Grpc.AspNetCore" />
+    <PackageReference Include="Npgsql" />
+    <ProjectReference Include="../Retail.Audit/Retail.Audit.csproj" />
+    <ProjectReference Include="../Retail.Inventory/Retail.Inventory.csproj" />
+    <Protobuf Include="../../contracts/events.proto" GrpcServices="Server" />
+    <Protobuf Include="../../contracts/access.proto" GrpcServices="Server" />
+    <Protobuf Include="../../contracts/audit.proto" GrpcServices="Server" />
+    <Protobuf Include="../../contracts/integrations.proto" GrpcServices="Server" />
+    <Protobuf Include="../../contracts/marking.proto" GrpcServices="Server" />
+    <Compile Include="../Shared/MarkingDataMatrix.cs" Link="MarkingDataMatrix.cs" />
+    <Protobuf Include="../../contracts/egais.proto" ProtoRoot="../../contracts" GrpcServices="Server" />
+  </ItemGroup>
+</Project>
+

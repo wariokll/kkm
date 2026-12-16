@@ -1,0 +1,165 @@
+syntax = "proto3";
+
+package retail.marking.v1;
+option csharp_namespace = "Retail.Marking.V1";
+
+service Marking {
+  // Preliminary code check using the current product catalog.
+  rpc CheckCodes(CheckMarkingCodesRequest) returns (CheckMarkingCodesReply);
+  rpc PrepareWriteOff(PrepareMarkingWriteOffRequest) returns (PrepareMarkingWriteOffReply);
+  rpc SubmitWriteOff(SubmitMarkingWriteOffRequest) returns (SubmitMarkingWriteOffReply);
+  rpc GetWriteOff(GetMarkingWriteOffRequest) returns (MarkingWriteOffStatus);
+  rpc ReconcileWriteOff(ReconcileMarkingWriteOffRequest) returns (MarkingWriteOffStatus);
+  rpc ReadIncomingReceipt(ReadMarkingReceiptRequest) returns (MarkingIncomingReceipt);
+  rpc PostIncomingReceipt(PostMarkingReceiptRequest) returns (PostMarkingReceiptReply);
+}
+
+message ReadMarkingReceiptRequest {
+  string external_document_id = 1;
+  int32 product_group = 2;
+}
+
+message MarkingIncomingReceipt {
+  string external_document_id = 1;
+  int32 product_group = 2;
+  string invoice_number = 3;
+  string invoice_date = 4;
+  string supplier_inn = 5;
+  repeated MarkingIncomingPosition positions = 6;
+  repeated MarkingIncomingBatch batches = 7;
+}
+
+message MarkingIncomingBatch {
+  string gtin = 1;
+  string production_batch_number = 2;
+  int64 packages = 3;
+}
+
+message MarkingIncomingPosition {
+  int32 line_number = 1;
+  string gtin = 2;
+  repeated string identities = 3;
+  int64 unlisted_packages = 4;
+}
+
+message PostMarkingReceiptRequest {
+  string document_id = 1;
+  ReadMarkingReceiptRequest source = 2;
+  string warehouse_id = 3;
+  string supplier_id = 4;
+  repeated MarkingReceiptLot lots = 5;
+}
+
+message MarkingReceiptLot {
+  int32 line_number = 1;
+  string product_id = 2;
+  int64 unit_cost_kopecks = 3;
+  string expiration_date = 4;
+  repeated string data_matrices = 5;
+  string production_batch_number = 6;
+}
+
+message PostMarkingReceiptReply {
+  string document_id = 1;
+  bool duplicate = 2;
+}
+
+message PrepareMarkingWriteOffRequest {
+  string id = 1;
+  string warehouse_id = 2;
+  string action_date = 3;
+  int32 product_group = 4;
+  MarkingWriteOffReason reason = 5;
+  repeated MarkingWriteOffPackage packages = 6;
+  // Required for production batch write-offs.
+  MarkingWriteOffAct act = 7;
+}
+
+message MarkingWriteOffAct {
+  string number = 1;
+  string date = 2;
+}
+
+enum MarkingWriteOffReason {
+  MARKING_WRITE_OFF_REASON_UNSPECIFIED = 0;
+  MARKING_WRITE_OFF_REASON_EXPIRATION = 1;
+  MARKING_WRITE_OFF_REASON_DESTRUCTION = 2;
+}
+
+message MarkingWriteOffPackage {
+  int64 lot_id = 1;
+  string data_matrix = 2;
+  // Actual weight of one variable-weight package in a production batch.
+  int32 weight_grams = 3;
+}
+
+message PrepareMarkingWriteOffReply {
+  bytes document = 1;
+  bytes document_sha256 = 2;
+  string document_type = 3;
+}
+
+message SubmitMarkingWriteOffRequest {
+  PrepareMarkingWriteOffRequest write_off = 1;
+  bytes document_sha256 = 2;
+  bytes detached_signature = 3;
+}
+
+message GetMarkingWriteOffRequest {
+  string id = 1;
+}
+
+message ReconcileMarkingWriteOffRequest {
+  string id = 1;
+  // Required if the creation reply was lost before the external identifier could be saved.
+  string external_document_id = 2;
+}
+
+message SubmitMarkingWriteOffReply {
+  MarkingWriteOffStatus status = 1;
+  bool duplicate = 2;
+}
+
+message MarkingWriteOffStatus {
+  string id = 1;
+  MarkingWriteOffState state = 2;
+  string code = 3;
+  string external_document_id = 4;
+}
+
+enum MarkingWriteOffState {
+  MARKING_WRITE_OFF_STATE_UNSPECIFIED = 0;
+  MARKING_WRITE_OFF_STATE_PENDING = 1;
+  MARKING_WRITE_OFF_STATE_POSTED = 2;
+  MARKING_WRITE_OFF_STATE_REJECTED = 3;
+  MARKING_WRITE_OFF_STATE_NEEDS_REVIEW = 4;
+}
+
+message CheckMarkingCodesRequest {
+  repeated MarkingCode codes = 1;
+}
+
+message MarkingCode {
+  string data_matrix = 1;
+  reserved 2;
+  string product_id = 3;
+}
+
+message CheckMarkingCodesReply {
+  // Same order as the request.
+  repeated MarkingCodeCheck checks = 1;
+}
+
+enum MarkingCheckStatus {
+  MARKING_CHECK_STATUS_UNSPECIFIED = 0;
+  MARKING_CHECK_STATUS_PASSED = 1;
+  MARKING_CHECK_STATUS_REJECTED = 2;
+}
+
+message MarkingCodeCheck {
+  MarkingCheckStatus status = 1;
+  string reason = 2;
+  string request_id = 3;
+  int64 request_timestamp_milliseconds = 4;
+  int32 product_group = 5;
+}

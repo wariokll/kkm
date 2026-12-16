@@ -1,0 +1,201 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Stage number
+        type: number
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  AVALONIA_TELEMETRY_OPTOUT: '1'
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet restore Retail.slnx
+      - run: dotnet build Retail.slnx -c Release --no-restore
+      - run: dotnet test Retail.slnx -c Release --no-build
+      - run: dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- register .local/ci-register 300
+
+  journal:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: retail
+          POSTGRES_PASSWORD: retail_ci
+          POSTGRES_DB: retail_prototype
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U retail -d retail_prototype"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ConnectionStrings__Journal: Host=127.0.0.1;Database=retail_prototype;Username=retail;Password=retail_ci
+      Logging__LogLevel__Default: Warning
+      RetailAdmin__Login: acceptance_admin
+      RetailAdmin__Password: ci-fixture-password
+      Integrations__EnableEmulator: 'true'
+      Integrations__Secrets__exchange_acceptance: synthetic-exchange-value
+      Integrations__Utm__fixture__Address: http://127.0.0.1:5092
+      Integrations__Utm__fixture__ParticipantId: '030000100001'
+      Integrations__Utm__schedule__Address: http://127.0.0.1:5093
+      Integrations__Utm__schedule__ParticipantId: '030000100011'
+      Integrations__Piot__BaseUrl: http://127.0.0.1:5094
+      Integrations__Piot__StoreTimeZone: Europe/Moscow
+      Integrations__Piot__ClientName: Retail test
+      Integrations__Piot__ClientVersion: '0.1.0'
+      Integrations__Piot__ClientId: '20d15a2e-6cc3-4ee8-a6c4-e1e20dfd5005'
+      Integrations__Piot__ClientToken: piot-fixture-only
+      Integrations__Piot__TimeoutMilliseconds: '2000'
+      Integrations__Piot__Groups__8__RequireExpiration: 'true'
+      Integrations__Piot__Groups__13__RequireExpiration: 'false'
+      Integrations__Piot__Groups__13__RequireOwner: 'true'
+      Integrations__GisMt__BaseUrl: http://127.0.0.1:5095
+      Integrations__GisMt__ParticipantInn: '7700000000'
+      Integrations__GisMt__ReceiptSecretReference: gis_mt_fixture
+      Integrations__Secrets__gis_mt_fixture: gis-mt-fixture-only
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build Retail.slnx -c Release
+      - name: Run journal and inventory checks
+        shell: bash
+        run: |
+          dotnet src/Retail.Server/bin/Release/net10.0/Retail.Server.dll > journal.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if (: > /dev/tcp/127.0.0.1/5080) 2>/dev/null; then
+              break
+            fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              cat journal.log
+              exit 1
+            fi
+            sleep 1
+          done
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- server http://127.0.0.1:5080 300 4; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- inventory http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- access http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- audit http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- directory http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- catalog http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- commercial http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- returns http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- movements http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- counts http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- revaluation http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- catalog-sync http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- register-sales http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- basket http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- cash-sales http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- integration-exchange http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- marking-check http://127.0.0.1:5080 5094; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- marking-write-off http://127.0.0.1:5080 5095; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- marking-receipt http://127.0.0.1:5080 5095 5094; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- egais-inbox http://127.0.0.1:5080 5092; then
+            cat journal.log
+            exit 1
+          fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- egais-schedule http://127.0.0.1:5080 5093; then
+            cat journal.log
+            exit 1
+          fi
+
+  windows-release:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [build, journal]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish stage executables
+        shell: pwsh
+        env:
+          RELEASE_STAGE: ${{ inputs.stage }}
+        run: ./tools/Publish-Stage.ps1 -Stage ([int]::Parse($env:RELEASE_STAGE))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: retail-stage-${{ inputs.stage }}-win-x64
+          path: artifacts/stage-${{ inputs.stage }}/win-x64/*.exe
+          if-no-files-found: error

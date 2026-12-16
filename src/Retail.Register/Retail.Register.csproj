@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <Protobuf Include="../../contracts/access.proto" GrpcServices="Client" />
+    <Protobuf Include="../../contracts/inventory.proto" GrpcServices="Client" />
+    <Protobuf Include="../../contracts/marking.proto" GrpcServices="Client" />
+    <Compile Include="../Shared/MarkingDataMatrix.cs" Link="MarkingDataMatrix.cs" />
+    <Compile Include="../Shared/RegisterLinePricing.cs" Link="RegisterLinePricing.cs" />
+    <Compile Include="../Shared/SyncChecksum.cs" Link="SyncChecksum.cs" />
+    <Compile Include="../Shared/RegisterReceiptSignature.cs" Link="RegisterReceiptSignature.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Retail.Register.Tests" />
+  </ItemGroup>
+</Project>
+

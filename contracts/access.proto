@@ -1,0 +1,84 @@
+syntax = "proto3";
+
+package retail.access.v1;
+option csharp_namespace = "Retail.Access.V1";
+
+service Accounts {
+  rpc Login(LoginRequest) returns (Session);
+  rpc ResumeRegisterSession(ResumeRegisterSessionRequest) returns (Session);
+  rpc Logout(LogoutRequest) returns (LogoutReply);
+  rpc GetCurrentUser(GetCurrentUserRequest) returns (User);
+  rpc CreateUser(CreateUserRequest) returns (User);
+  rpc FindUserByLogin(FindUserByLoginRequest) returns (User);
+  rpc FindUserBySource(FindUserBySourceRequest) returns (User);
+  rpc SetUserRoles(SetUserRolesRequest) returns (User);
+}
+
+message LoginRequest {
+  string login = 1;
+  string password = 2;
+  string register_id = 3;
+  bytes register_receipt_public_key = 4;
+}
+
+message Session {
+  User user = 1;
+  string token = 2;
+  RegisterOfflineTicket offline_ticket = 3;
+  int32 sync_checksum_version = 4;
+}
+
+message RegisterOfflineTicket {
+  string token = 1;
+  int64 issued_at_unix_seconds = 2;
+  int64 expires_at_unix_seconds = 3;
+  string receipt_key_id = 4;
+}
+
+// Password-encrypted data stored only on the register. Field 1 and 3 preserve the previous local format.
+message CachedRegisterAccess {
+  User user = 1;
+  RegisterOfflineTicket offline_ticket = 3;
+  bytes receipt_private_key = 6;
+}
+
+message ResumeRegisterSessionRequest {
+  string register_id = 1;
+  string token = 2;
+}
+
+message User {
+  string id = 1;
+  string login = 2;
+  repeated string roles = 3;
+  string source_system = 4;
+  string source_id = 5;
+}
+
+message LogoutRequest {}
+message LogoutReply {}
+message GetCurrentUserRequest {}
+
+message CreateUserRequest {
+  string login = 1;
+  string password = 2;
+  repeated string roles = 3;
+  string source_system = 4;
+  string source_id = 5;
+}
+
+message FindUserBySourceRequest {
+  string source_system = 1;
+  string source_id = 2;
+}
+
+message FindUserByLoginRequest {
+  string login = 1;
+}
+
+message SetUserRolesRequest {
+  string user_id = 1;
+  repeated string roles = 2;
+  // Roles observed when opening the employee for editing.
+  repeated string expected_roles = 3;
+}

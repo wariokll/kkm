@@ -1,0 +1,956 @@
+syntax = "proto3";
+
+package retail.inventory.v1;
+option csharp_namespace = "Retail.Inventory.V1";
+
+service Stock {
+  rpc AddOrganization(AddReferenceRequest) returns (AddReferenceReply);
+  rpc AddStore(AddStoreRequest) returns (AddReferenceReply);
+  rpc ListOrganizations(ListOrganizationsRequest) returns (ListOrganizationsReply);
+  rpc ListStores(ListStoresRequest) returns (ListStoresReply);
+  rpc AddWarehouse(AddReferenceRequest) returns (AddReferenceReply);
+  rpc AssignWarehouseStore(AssignWarehouseStoreRequest) returns (AddReferenceReply);
+  rpc AddProduct(AddReferenceRequest) returns (AddReferenceReply);
+  rpc AddMeasurementUnit(AddMeasurementUnitRequest) returns (AddReferenceReply);
+  rpc ListMeasurementUnits(ListMeasurementUnitsRequest) returns (ListMeasurementUnitsReply);
+  rpc ConfigureProduct(ConfigureProductRequest) returns (AddReferenceReply);
+  rpc AddProductBarcode(AddProductBarcodeRequest) returns (AddReferenceReply);
+  rpc GetProduct(GetProductRequest) returns (ProductDetails);
+  rpc FindProductByBarcode(FindProductByBarcodeRequest) returns (ProductDetails);
+  rpc PostReceipt(PostReceiptRequest) returns (DocumentReply);
+  rpc PostSale(PostSaleRequest) returns (DocumentReply);
+  rpc PrepareMarkedSale(PrepareMarkedSaleRequest) returns (PrepareMarkedSaleReply);
+  rpc CancelMarkedSale(CancelMarkedSaleRequest) returns (CancelMarkedSaleReply);
+  rpc SubmitRegisterSale(SubmitRegisterSaleRequest) returns (SubmitRegisterSaleReply);
+  rpc CheckEgaisMarks(CheckEgaisMarksRequest) returns (CheckEgaisMarksReply);
+  rpc ReserveEgaisSale(ReserveEgaisSaleRequest) returns (ReserveEgaisSaleReply);
+  rpc ReleaseEgaisSale(ReleaseEgaisSaleRequest) returns (ReleaseEgaisSaleReply);
+  rpc SubmitEgaisSaleCheque(SubmitEgaisSaleChequeRequest) returns (EgaisSaleCheque);
+  rpc GetEgaisSaleCheque(GetEgaisSaleChequeRequest) returns (EgaisSaleCheque);
+  rpc CancelEgaisSaleCheque(CancelEgaisSaleChequeRequest) returns (EgaisSaleCheque);
+  rpc SubmitEgaisReturnCheque(SubmitRegisterReturnRequest) returns (EgaisReturnCheque);
+  rpc GetEgaisReturnCheque(GetEgaisReturnChequeRequest) returns (EgaisReturnCheque);
+  rpc ListPendingEgaisChequeReviews(ListPendingEgaisChequeReviewsRequest) returns (ListPendingEgaisChequeReviewsReply);
+  rpc GetEgaisChequeReview(EgaisChequeReviewKey) returns (EgaisChequeReview);
+  rpc ReconcileEgaisCheque(ReconcileEgaisChequeRequest) returns (EgaisChequeReview);
+  rpc SubmitRegisterReturn(SubmitRegisterReturnRequest) returns (SubmitRegisterSaleReply);
+  rpc ApproveRegisterReturn(ApproveRegisterReturnRequest) returns (RegisterReturnApproval);
+  rpc PostCustomerReturn(PostStockReturnRequest) returns (DocumentReply);
+  rpc PostSupplierReturn(PostStockReturnRequest) returns (DocumentReply);
+  rpc PostWriteOff(PostWriteOffRequest) returns (DocumentReply);
+  rpc PostTransfer(PostTransferRequest) returns (DocumentReply);
+  rpc GetInventorySnapshot(GetBalanceRequest) returns (InventorySnapshot);
+  rpc PostInventoryCount(PostInventoryCountRequest) returns (DocumentReply);
+  rpc GetInventoryCount(GetInventoryCountRequest) returns (InventoryCount);
+  rpc ReverseDocument(ReverseDocumentRequest) returns (DocumentReply);
+  rpc GetDocument(GetDocumentRequest) returns (InventoryDocument);
+  rpc GetDocumentCounterparty(GetDocumentCounterpartyRequest) returns (GetDocumentCounterpartyReply);
+  rpc GetBalance(GetBalanceRequest) returns (GetBalanceReply);
+  rpc ListWarehouses(ListWarehousesRequest) returns (ListWarehousesReply);
+  rpc SyncStock(SyncStockRequest) returns (SyncStockReply);
+  rpc SyncCatalog(SyncCatalogRequest) returns (SyncCatalogReply);
+}
+
+message SyncCatalogRequest {
+  int64 after_revision = 1;
+  int32 page_size = 2;
+  string cache_epoch = 3;
+  bool require_checksum = 4;
+}
+
+message SyncCatalogReply {
+  string cache_epoch = 1;
+  int64 next_revision = 2;
+  bool has_more = 3;
+  bool reset_required = 4;
+  repeated CatalogChange changes = 5;
+  bytes checksum_sha256 = 6;
+}
+
+message CatalogChange {
+  oneof entity {
+    ProductDetails product = 1;
+    CatalogBarcode barcode = 2;
+    MeasurementUnit unit = 3;
+    PriceType price_type = 4;
+    ProductPrice price = 5;
+    VatRate vat_rate = 6;
+    string removed_price_id = 7;
+  }
+}
+
+message CatalogBarcode {
+  string product_id = 1;
+  ProductBarcode barcode = 2;
+}
+
+service Commercial {
+  rpc AddCounterparty(AddCounterpartyRequest) returns (AddReferenceReply);
+  rpc ListCounterparties(ListCounterpartiesRequest) returns (ListCounterpartiesReply);
+  rpc AddPriceType(AddReferenceRequest) returns (AddReferenceReply);
+  rpc ListPriceTypes(ListPriceTypesRequest) returns (ListPriceTypesReply);
+  rpc AddVatRate(VatRate) returns (AddReferenceReply);
+  rpc ListVatRates(ListVatRatesRequest) returns (ListVatRatesReply);
+  rpc SetProductPrice(ProductPrice) returns (AddReferenceReply);
+  rpc GetProductPrice(GetProductPriceRequest) returns (GetProductPriceReply);
+  rpc PostRevaluation(PostRevaluationRequest) returns (DocumentReply);
+  rpc GetRevaluation(GetDocumentRequest) returns (Revaluation);
+}
+
+service Loyalty {
+  rpc SetBonusProgram(BonusProgram) returns (AddReferenceReply);
+  rpc EnrollBonusCard(EnrollBonusCardRequest) returns (AddReferenceReply);
+  rpc GetBonusCard(GetBonusCardRequest) returns (BonusCard);
+  rpc ReserveBonusPayment(SubmitRegisterSaleRequest) returns (BonusPaymentReservation);
+  rpc ReleaseBonusPayment(ReleaseBonusPaymentRequest) returns (BonusPaymentReservation);
+}
+
+message BonusProgram {
+  string id = 1;
+  int32 accrual_basis_points = 2;
+}
+
+message EnrollBonusCardRequest {
+  string id = 1;
+  string code = 2;
+  string customer_id = 3;
+}
+
+message GetBonusCardRequest {
+  string code = 1;
+}
+
+message BonusCard {
+  string id = 1;
+  string code = 2;
+  string customer_id = 3;
+  string customer_name = 4;
+  int64 balance_kopecks = 5;
+  BonusProgram program = 6;
+  string cache_epoch = 7;
+  int64 available_kopecks = 8;
+}
+
+message BonusPaymentReservation {
+  string id = 1;
+}
+
+message ReleaseBonusPaymentRequest {
+  string reservation_id = 1;
+  string receipt_id = 2;
+  string register_id = 3;
+  string cache_epoch = 4;
+}
+
+message GetDocumentRequest {
+  string document_id = 1;
+}
+
+enum InventoryDocumentKind {
+  INVENTORY_DOCUMENT_KIND_UNSPECIFIED = 0;
+  INVENTORY_DOCUMENT_KIND_RECEIPT = 1;
+  INVENTORY_DOCUMENT_KIND_SALE = 2;
+  INVENTORY_DOCUMENT_KIND_CUSTOMER_RETURN = 3;
+  INVENTORY_DOCUMENT_KIND_SUPPLIER_RETURN = 4;
+  INVENTORY_DOCUMENT_KIND_WRITE_OFF = 5;
+  INVENTORY_DOCUMENT_KIND_TRANSFER = 6;
+  INVENTORY_DOCUMENT_KIND_INVENTORY_COUNT = 7;
+  INVENTORY_DOCUMENT_KIND_REVALUATION = 8;
+  INVENTORY_DOCUMENT_KIND_REVERSAL = 9;
+}
+
+enum InventoryDocumentStatus {
+  INVENTORY_DOCUMENT_STATUS_UNSPECIFIED = 0;
+  INVENTORY_DOCUMENT_STATUS_POSTED = 1;
+  INVENTORY_DOCUMENT_STATUS_REVERSED = 2;
+}
+
+message InventoryDocument {
+  string id = 1;
+  InventoryDocumentKind kind = 2;
+  InventoryDocumentStatus status = 3;
+  string posted_at_utc = 4;
+  string reverses_document_id = 5;
+  string reversed_by_document_id = 6;
+  string return_of_document_id = 7;
+}
+
+message PostRevaluationRequest {
+  string document_id = 1;
+  string price_type_id = 2;
+  string effective_from = 3;
+  repeated RevaluationLine lines = 4;
+}
+
+message RevaluationLine {
+  string product_id = 1;
+  optional int64 amount_kopecks = 2;
+  string expected_price_id = 3;
+}
+
+message Revaluation {
+  InventoryDocument document = 1;
+  string price_type_id = 2;
+  string effective_from = 3;
+  repeated RevaluationResultLine lines = 4;
+}
+
+message RevaluationResultLine {
+  string product_id = 1;
+  string previous_price_id = 2;
+  string new_price_id = 3;
+  int64 previous_amount_kopecks = 4;
+  int64 new_amount_kopecks = 5;
+}
+
+message AddReferenceRequest {
+  string id = 1;
+  string name = 2;
+  string source_system = 3;
+  string source_id = 4;
+  string barcode = 5;
+  string store_id = 6;
+}
+
+message AddReferenceReply {
+  string id = 1;
+  bool duplicate = 2;
+}
+
+message AddCounterpartyRequest {
+  string id = 1;
+  string name = 2;
+  string source_system = 3;
+  string source_id = 4;
+  string tax_id = 5;
+  bool supplier = 6;
+  bool customer = 7;
+}
+
+message Counterparty {
+  string id = 1;
+  string name = 2;
+  string source_system = 3;
+  string source_id = 4;
+  string tax_id = 5;
+  bool supplier = 6;
+  bool customer = 7;
+}
+
+enum CounterpartyRole {
+  COUNTERPARTY_ROLE_UNSPECIFIED = 0;
+  COUNTERPARTY_ROLE_SUPPLIER = 1;
+  COUNTERPARTY_ROLE_CUSTOMER = 2;
+}
+
+message ListCounterpartiesRequest {
+  CounterpartyRole role = 1;
+}
+
+message ListCounterpartiesReply {
+  repeated Counterparty counterparties = 1;
+}
+
+message GetDocumentCounterpartyRequest {
+  string document_id = 1;
+}
+
+message GetDocumentCounterpartyReply {
+  string document_id = 1;
+  Counterparty counterparty = 2;
+}
+
+message ListPriceTypesRequest {}
+
+message ListPriceTypesReply {
+  repeated PriceType price_types = 1;
+}
+
+message PriceType {
+  string id = 1;
+  string name = 2;
+  string source_system = 3;
+  string source_id = 4;
+}
+
+enum VatTreatment {
+  VAT_TREATMENT_UNSPECIFIED = 0;
+  VAT_TREATMENT_RATE = 1;
+  VAT_TREATMENT_WITHOUT_VAT = 2;
+}
+
+message VatRate {
+  string id = 1;
+  string code = 2;
+  string name = 3;
+  string source_system = 4;
+  string source_id = 5;
+  VatTreatment treatment = 6;
+  int32 rate_basis_points = 7;
+  string effective_from = 8;
+}
+
+message ListVatRatesRequest {
+  string code = 1;
+}
+
+message ListVatRatesReply {
+  repeated VatRate rates = 1;
+}
+
+message ProductPrice {
+  string id = 1;
+  string product_id = 2;
+  string price_type_id = 3;
+  string source_system = 4;
+  string source_id = 5;
+  int64 amount_kopecks = 6;
+  string vat_code = 7;
+  bool includes_vat = 8;
+  string effective_from = 9;
+  // Set in the catalog feed to order multiple prices with the same effective date.
+  int64 publication_order = 10;
+  // A discount in hundredths of one percent applied to the amount before VAT rounding.
+  int32 discount_basis_points = 11;
+}
+
+message GetProductPriceRequest {
+  string product_id = 1;
+  string price_type_id = 2;
+  string as_of = 3;
+}
+
+message GetProductPriceReply {
+  ProductPrice price = 1;
+  VatRate vat_rate = 2;
+}
+
+message AddMeasurementUnitRequest {
+  string id = 1;
+  string name = 2;
+  string source_system = 3;
+  string source_id = 4;
+  string symbol = 5;
+  int32 quantity_decimals = 6;
+}
+
+message MeasurementUnit {
+  string id = 1;
+  string name = 2;
+  string source_system = 3;
+  string source_id = 4;
+  string symbol = 5;
+  int32 quantity_decimals = 6;
+}
+
+message ListMeasurementUnitsRequest {}
+
+message ListMeasurementUnitsReply {
+  repeated MeasurementUnit units = 1;
+}
+
+enum ProductQuantityKind {
+  PRODUCT_QUANTITY_KIND_UNSPECIFIED = 0;
+  PRODUCT_QUANTITY_KIND_PIECE = 1;
+  PRODUCT_QUANTITY_KIND_WEIGHTED = 2;
+}
+
+message AlcoholDetails {
+  string kind = 1;
+  int32 volume_milliliters = 2;
+  int32 strength_hundredths_percent = 3;
+  string product_kind_code = 4;
+}
+
+message ProductProfile {
+  string unit_id = 1;
+  ProductQuantityKind quantity_kind = 2;
+  bool requires_marking = 3;
+  AlcoholDetails alcohol = 4;
+}
+
+message ConfigureProductRequest {
+  string product_id = 1;
+  ProductProfile profile = 2;
+  // Omitted preserves the current group, zero clears it.
+  optional int32 marking_group_id = 3;
+}
+
+message AddProductBarcodeRequest {
+  string product_id = 1;
+  string barcode = 2;
+  string source_system = 3;
+  string source_id = 4;
+}
+
+message GetProductRequest {
+  string product_id = 1;
+}
+
+message FindProductByBarcodeRequest {
+  string barcode = 1;
+}
+
+message ProductBarcode {
+  string value = 1;
+  string source_system = 2;
+  string source_id = 3;
+}
+
+message ProductDetails {
+  string id = 1;
+  string name = 2;
+  string source_system = 3;
+  string source_id = 4;
+  string primary_barcode = 5;
+  repeated ProductBarcode barcodes = 6;
+  ProductProfile profile = 7;
+  MeasurementUnit unit = 8;
+  bool requires_egais_mark = 9;
+  bool egais_alcohol = 10;
+  int32 marking_group_id = 11;
+}
+
+message CheckEgaisMarksRequest {
+  string warehouse_id = 1;
+  repeated EgaisMarkScan marks = 2;
+}
+
+message EgaisMarkScan {
+  string code = 1;
+  string product_id = 2;
+}
+
+enum EgaisMarkStatus {
+  EGAIS_MARK_STATUS_UNSPECIFIED = 0;
+  EGAIS_MARK_STATUS_AVAILABLE = 1;
+  EGAIS_MARK_STATUS_UNKNOWN = 2;
+  EGAIS_MARK_STATUS_WRONG_PRODUCT = 3;
+  EGAIS_MARK_STATUS_OTHER_WAREHOUSE = 4;
+  EGAIS_MARK_STATUS_NEEDS_REVIEW = 5;
+  EGAIS_MARK_STATUS_OUT_OF_STOCK = 6;
+  EGAIS_MARK_STATUS_RESERVED = 7;
+  EGAIS_MARK_STATUS_SOLD = 8;
+  EGAIS_MARK_STATUS_WRITTEN_OFF = 9;
+}
+
+message EgaisMarkCheck {
+  string code = 1;
+  EgaisMarkStatus status = 2;
+  string product_id = 3;
+  string form2_id = 4;
+  string alcohol_code = 5;
+  string participant_id = 6;
+}
+
+message CheckEgaisMarksReply {
+  repeated EgaisMarkCheck marks = 1;
+}
+
+message ReserveEgaisSaleRequest {
+  string receipt_id = 1;
+  string register_id = 2;
+  string warehouse_id = 3;
+  string cache_epoch = 4;
+  repeated EgaisMarkScan marks = 5;
+  // Lines include the entire basket. Each unit of a classified product must have one mark.
+  repeated SaleLine lines = 6;
+  string reservation_id = 7;
+}
+
+message ReserveEgaisSaleReply {
+  // Zero means no reservation was made. Each mark reports its verification result.
+  int64 expires_at_unix_seconds = 1;
+  repeated EgaisMarkCheck marks = 2;
+}
+
+message ReleaseEgaisSaleRequest {
+  string receipt_id = 1;
+  string register_id = 2;
+  string cache_epoch = 3;
+  string reservation_id = 4;
+}
+
+message ReleaseEgaisSaleReply {}
+
+message SubmitEgaisSaleChequeRequest {
+  string reservation_id = 1;
+  string receipt_id = 2;
+  string register_id = 3;
+  string cache_epoch = 4;
+  string connection = 5;
+  string fiscal_register_number = 6;
+  int32 fiscal_shift_number = 7;
+  int32 fiscal_document_number = 8;
+  RegisterSalePricing pricing = 9;
+  SubmitRegisterSaleRequest bonus_payment = 10;
+}
+
+message GetEgaisSaleChequeRequest {
+  string reservation_id = 1;
+  string receipt_id = 2;
+  string register_id = 3;
+  string cache_epoch = 4;
+}
+
+message CancelEgaisSaleChequeRequest {
+  string reservation_id = 1;
+  string receipt_id = 2;
+  string register_id = 3;
+  string cache_epoch = 4;
+  string fiscal_register_number = 5;
+  int32 fiscal_shift_number = 6;
+  int32 next_fiscal_document_number = 7;
+}
+
+enum EgaisSaleChequeStatus {
+  EGAIS_SALE_CHEQUE_STATUS_UNSPECIFIED = 0;
+  EGAIS_SALE_CHEQUE_STATUS_SENDING = 1;
+  EGAIS_SALE_CHEQUE_STATUS_SIGNED = 2;
+  EGAIS_SALE_CHEQUE_STATUS_REJECTED = 3;
+  EGAIS_SALE_CHEQUE_STATUS_UNKNOWN = 4;
+  EGAIS_SALE_CHEQUE_STATUS_CANCELLED = 5;
+}
+
+message EgaisSaleCheque {
+  string receipt_id = 1;
+  string reservation_id = 2;
+  EgaisSaleChequeStatus status = 3;
+  string verification_url = 4;
+  string signature = 5;
+  string result_code = 6;
+  bool stock_posted = 7;
+  EgaisSaleChequeStatus cancellation_status = 8;
+  string cancellation_result_code = 9;
+  int32 cancellation_document_number = 10;
+}
+
+message AddStoreRequest {
+  string id = 1;
+  string name = 2;
+  string source_system = 3;
+  string source_id = 4;
+  string organization_id = 5;
+}
+
+message AssignWarehouseStoreRequest {
+  string warehouse_id = 1;
+  string store_id = 2;
+}
+
+message ListOrganizationsRequest {}
+
+message ListOrganizationsReply {
+  repeated Organization organizations = 1;
+}
+
+message Organization {
+  string id = 1;
+  string name = 2;
+  string source_system = 3;
+  string source_id = 4;
+}
+
+message ListStoresRequest {
+  string organization_id = 1;
+}
+
+message ListStoresReply {
+  repeated Store stores = 1;
+}
+
+message Store {
+  string id = 1;
+  string name = 2;
+  string source_system = 3;
+  string source_id = 4;
+  string organization_id = 5;
+}
+
+message PostReceiptRequest {
+  string document_id = 1;
+  string warehouse_id = 2;
+  repeated ReceiptLine lines = 3;
+  string supplier_id = 4;
+}
+
+message ReceiptLine {
+  string product_id = 1;
+  int64 quantity_milli = 2;
+  int64 unit_cost_kopecks = 3;
+  string expiration_date = 4;
+}
+
+message PostSaleRequest {
+  string document_id = 1;
+  string warehouse_id = 2;
+  repeated SaleLine lines = 3;
+  string customer_id = 4;
+}
+
+message SubmitRegisterSaleRequest {
+  // The client's receipt ID is also the journal event ID and the stock document ID.
+  string receipt_id = 1;
+  string register_id = 2;
+  string warehouse_id = 3;
+  repeated SaleLine lines = 4;
+  string customer_id = 5;
+  // The server database that supplied the register's catalog.
+  string cache_epoch = 6;
+  RegisterSalePricing pricing = 7;
+  RegisterBonusCard bonus_card = 8;
+  RegisterCardPayment card_payment = 9;
+  RegisterEgaisFiscalConfirmation egais_confirmation = 10;
+  RegisterMarkedFiscalConfirmation marking_confirmation = 11;
+}
+
+message PrepareMarkedSaleRequest {
+  SubmitRegisterSaleRequest sale = 1;
+  repeated RegisterMarkingCode marks = 2;
+  string fiscal_device_id = 3;
+  string fiscal_shift_id = 4;
+}
+
+message RegisterMarkingCode {
+  string product_id = 1;
+  string data_matrix = 2;
+}
+
+message RegisterMarkingEvidence {
+  RegisterMarkingCode scan = 1;
+  int32 product_group = 2;
+  string request_id = 3;
+  int64 request_timestamp_milliseconds = 4;
+}
+
+message PrepareMarkedSaleReply {
+  string authorization_id = 1;
+  repeated RegisterMarkingEvidence marks = 2;
+  string rejection_reason = 3;
+}
+
+message CancelMarkedSaleRequest {
+  string receipt_id = 1;
+  string register_id = 2;
+  string cache_epoch = 3;
+  string fiscal_device_id = 4;
+  string fiscal_shift_id = 5;
+  string authorization_id = 6;
+}
+
+message CancelMarkedSaleReply {
+  string receipt_id = 1;
+}
+
+message RegisterMarkedFiscalConfirmation {
+  string authorization_id = 1;
+  string fiscal_device_id = 2;
+  string fiscal_shift_id = 3;
+  int64 fiscal_document_number = 4;
+  int64 confirmed_at_unix_milliseconds = 5;
+  repeated RegisterMarkingEvidence marks = 6;
+}
+
+message RegisterEgaisFiscalConfirmation {
+  string reservation_id = 1;
+  string fiscal_register_number = 2;
+  int32 fiscal_shift_number = 3;
+  int32 fiscal_document_number = 4;
+  repeated EgaisMarkScan marks = 5;
+}
+
+message RegisterCardPayment {
+  string operation_id = 1;
+  int64 amount_kopecks = 2;
+}
+
+message RegisterBonusCard {
+  string card_id = 1;
+  string program_id = 2;
+  string reservation_id = 3;
+  int64 payment_kopecks = 4;
+}
+
+message RegisterSalePricing {
+  string price_type_id = 1;
+  repeated RegisterSaleLinePricing lines = 2;
+}
+
+message RegisterSaleLinePricing {
+  string product_id = 1;
+  string price_id = 2;
+  int32 vat_rate_basis_points = 3;
+  int64 total_kopecks = 4;
+  int64 vat_kopecks = 5;
+  int64 discount_kopecks = 6;
+  int64 bonus_payment_kopecks = 7;
+}
+
+message SubmitRegisterSaleReply {
+  int64 journal_sequence = 1;
+  string document_id = 2;
+  bool duplicate = 3;
+  optional int64 bonus_delta_kopecks = 4;
+  bytes checksum_sha256 = 5;
+}
+
+message SubmitRegisterReturnRequest {
+  string receipt_id = 1;
+  string register_id = 2;
+  string original_receipt_id = 3;
+  repeated SaleLine lines = 4;
+  string cache_epoch = 5;
+  string approval_id = 6;
+  optional int64 total_kopecks = 7;
+  optional int64 vat_kopecks = 8;
+  optional int64 discount_kopecks = 9;
+  optional int64 bonus_payment_kopecks = 10;
+  RegisterCardRefund card_refund = 11;
+  RegisterEgaisReturnConfirmation egais_confirmation = 12;
+  // Identifies a replacement bank attempt after a definite terminal refusal.
+  string egais_terminal_operation_id = 13;
+  repeated RegisterMarkingCode marking_codes = 14;
+  RegisterMarkedReturnFiscal marking_fiscal = 15;
+}
+
+message RegisterMarkedReturnFiscal {
+  string fiscal_device_id = 1;
+  string fiscal_shift_id = 2;
+  int64 fiscal_document_number = 3;
+}
+
+message RegisterEgaisReturnConfirmation {
+  string fiscal_register_number = 1;
+  int32 fiscal_shift_number = 2;
+  int32 fiscal_document_number = 3;
+  repeated EgaisMarkScan marks = 4;
+}
+
+message GetEgaisReturnChequeRequest {
+  string receipt_id = 1;
+  string register_id = 2;
+  string cache_epoch = 3;
+}
+
+message EgaisReturnCheque {
+  string receipt_id = 1;
+  EgaisSaleChequeStatus status = 2;
+  string result_code = 3;
+  string verification_url = 4;
+  string signature = 5;
+  bool stock_posted = 6;
+}
+
+enum EgaisChequeReviewKind {
+  EGAIS_CHEQUE_REVIEW_KIND_UNSPECIFIED = 0;
+  EGAIS_CHEQUE_REVIEW_KIND_SALE = 1;
+  EGAIS_CHEQUE_REVIEW_KIND_CANCELLATION = 2;
+  EGAIS_CHEQUE_REVIEW_KIND_RETURN = 3;
+}
+
+message EgaisChequeReviewKey {
+  EgaisChequeReviewKind kind = 1;
+  string operation_id = 2;
+}
+
+message ListPendingEgaisChequeReviewsRequest {
+  int32 offset = 1;
+  int32 page_size = 2;
+}
+
+message ListPendingEgaisChequeReviewsReply {
+  repeated EgaisChequeReview items = 1;
+  int32 next_offset = 2;
+  bool has_more = 3;
+}
+
+message EgaisChequeReview {
+  EgaisChequeReviewKey key = 1;
+  string receipt_id = 2;
+  string register_id = 3;
+  string participant_id = 4;
+  string fiscal_register_number = 5;
+  int32 fiscal_shift_number = 6;
+  int32 document_number = 7;
+  EgaisSaleChequeStatus status = 8;
+  string result_code = 9;
+  int64 started_at_unix_seconds = 10;
+  bytes document_xml = 11;
+  string reviewed_by = 12;
+  string evidence_note = 13;
+  int64 reviewed_at_unix_seconds = 14;
+}
+
+message ReconcileEgaisChequeRequest {
+  EgaisChequeReviewKey key = 1;
+  bytes document_xml = 2;
+  bytes reply_xml = 3;
+  string evidence_note = 4;
+}
+
+message RegisterCardRefund {
+  string operation_id = 1;
+  string original_operation_id = 2;
+  int64 amount_kopecks = 3;
+}
+
+message ApproveRegisterReturnRequest {
+  SubmitRegisterReturnRequest receipt = 1;
+  string cashier_id = 2;
+}
+
+message RegisterReturnApproval {
+  string id = 1;
+  string manager_id = 2;
+  string manager_login = 3;
+  string cashier_id = 4;
+  SubmitRegisterReturnRequest receipt = 5;
+}
+
+message SaleLine {
+  string product_id = 1;
+  int64 quantity_milli = 2;
+}
+
+message ReverseDocumentRequest {
+  string document_id = 1;
+  string reverses_document_id = 2;
+}
+
+message PostStockReturnRequest {
+  string document_id = 1;
+  string original_document_id = 2;
+  repeated SaleLine lines = 3;
+}
+
+message StockMovementLine {
+  string product_id = 1;
+  int64 quantity_milli = 2;
+  int64 lot_id = 3;
+}
+
+message PostWriteOffRequest {
+  string document_id = 1;
+  string warehouse_id = 2;
+  repeated StockMovementLine lines = 3;
+  string reason = 4;
+}
+
+message PostTransferRequest {
+  string document_id = 1;
+  string from_warehouse_id = 2;
+  string to_warehouse_id = 3;
+  repeated StockMovementLine lines = 4;
+}
+
+message InventorySnapshot {
+  GetBalanceReply balance = 1;
+  int64 revision = 2;
+  string cache_epoch = 3;
+}
+
+message PostInventoryCountRequest {
+  string document_id = 1;
+  string warehouse_id = 2;
+  repeated InventoryCountLine lines = 3;
+  string cache_epoch = 4;
+}
+
+message InventoryCountLine {
+  string product_id = 1;
+  int64 counted_quantity_milli = 2;
+  optional int64 expected_revision = 3;
+  int64 lot_id = 4;
+  optional int64 surplus_unit_cost_kopecks = 5;
+  string surplus_expiration_date = 6;
+}
+
+message GetInventoryCountRequest {
+  string document_id = 1;
+}
+
+message InventoryCount {
+  string document_id = 1;
+  string warehouse_id = 2;
+  string reversed_by_document_id = 3;
+  repeated InventoryCountResultLine lines = 4;
+}
+
+message InventoryCountResultLine {
+  string product_id = 1;
+  int64 lot_id = 2;
+  int64 book_quantity_milli = 3;
+  int64 counted_quantity_milli = 4;
+}
+
+message DocumentReply {
+  string document_id = 1;
+  bool duplicate = 2;
+}
+
+message GetBalanceRequest {
+  string warehouse_id = 1;
+  string product_id = 2;
+}
+
+message GetBalanceReply {
+  int64 quantity_milli = 1;
+  repeated StockLot lots = 2;
+}
+
+message StockLot {
+  string receipt_document_id = 1;
+  int64 quantity_milli = 2;
+  int64 unit_cost_kopecks = 3;
+  string expiration_date = 4;
+  int64 lot_id = 5;
+  int64 transferred_from_lot_id = 6;
+  string origin_document_id = 7;
+  string egais_registration_id = 8;
+  string egais_form2_id = 9;
+  string egais_alcohol_code = 10;
+  string egais_waybill_line = 11;
+  string production_batch_number = 12;
+}
+
+message ListWarehousesRequest {
+  string store_id = 1;
+}
+
+message ListWarehousesReply {
+  repeated Warehouse warehouses = 1;
+}
+
+message Warehouse {
+  string id = 1;
+  string name = 2;
+  string store_id = 3;
+  string source_system = 4;
+  string source_id = 5;
+}
+
+message SyncStockRequest {
+  string warehouse_id = 1;
+  int64 after_revision = 2;
+  int32 page_size = 3;
+  string cache_epoch = 4;
+  bool require_checksum = 5;
+}
+
+message SyncStockReply {
+  string cache_epoch = 1;
+  int64 next_revision = 2;
+  bool has_more = 3;
+  bool reset_required = 4;
+  repeated StockItem items = 5;
+  bytes checksum_sha256 = 6;
+}
+
+message StockItem {
+  string product_id = 1;
+  string name = 2;
+  string barcode = 3;
+  int64 quantity_milli = 4;
+  string unit_symbol = 5;
+  repeated string barcodes = 6;
+}

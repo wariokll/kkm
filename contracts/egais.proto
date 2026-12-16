@@ -1,0 +1,366 @@
+syntax = "proto3";
+
+package retail.egais.v1;
+option csharp_namespace = "Retail.Egais.V1";
+
+import "integrations.proto";
+
+service EgaisInbox {
+  rpc Refresh(RefreshEgaisInboxRequest) returns (RefreshEgaisInboxReply);
+  rpc GetRefresh(GetEgaisRefreshRequest) returns (EgaisRefresh);
+  rpc ListWaybills(ListEgaisWaybillsRequest) returns (ListEgaisWaybillsReply);
+  rpc GetWaybill(GetEgaisWaybillRequest) returns (EgaisWaybill);
+  rpc SubmitAct(SubmitEgaisActRequest) returns (SubmitEgaisActReply);
+  rpc GetAct(GetEgaisActRequest) returns (EgaisAct);
+  rpc PostReceipt(PostEgaisReceiptRequest) returns (PostEgaisReceiptReply);
+  rpc SubmitWriteOff(SubmitEgaisWriteOffRequest) returns (SubmitEgaisWriteOffReply);
+  rpc GetWriteOff(GetEgaisWriteOffRequest) returns (EgaisWriteOff);
+  rpc RequestRegisterBalance(RequestEgaisRegisterBalanceRequest) returns (RequestEgaisRegisterBalanceReply);
+  rpc GetRegisterBalance(GetEgaisRegisterBalanceRequest) returns (EgaisRegisterBalance);
+  rpc SetRegisterSchedule(SetEgaisRegisterScheduleRequest) returns (EgaisRegisterSchedule);
+  rpc GetRegisterSchedule(GetEgaisRegisterScheduleRequest) returns (EgaisRegisterSchedule);
+}
+
+message SubmitEgaisWriteOffRequest {
+  string id = 1;
+  string connection = 2;
+  string business_date = 3;
+  string warehouse_id = 4;
+  EgaisWriteOffReason reason = 5;
+  string note = 6;
+  repeated EgaisWriteOffLine lines = 7;
+}
+
+enum EgaisWriteOffReason {
+  EGAIS_WRITE_OFF_REASON_UNSPECIFIED = 0;
+  EGAIS_WRITE_OFF_REASON_SHORTAGE = 1;
+  EGAIS_WRITE_OFF_REASON_DAMAGE = 2;
+  EGAIS_WRITE_OFF_REASON_LOSS = 3;
+  EGAIS_WRITE_OFF_REASON_INSPECTION = 4;
+  EGAIS_WRITE_OFF_REASON_SEIZURE = 5;
+  EGAIS_WRITE_OFF_REASON_PRODUCTION_LOSS = 6;
+  EGAIS_WRITE_OFF_REASON_OTHER = 7;
+}
+
+message EgaisWriteOffLine {
+  int64 lot_id = 1;
+  int64 quantity_milli = 2;
+  repeated string marks = 3;
+}
+
+message SubmitEgaisWriteOffReply {
+  EgaisWriteOff act = 1;
+  bool duplicate = 2;
+}
+
+message GetEgaisWriteOffRequest {
+  string id = 1;
+  string connection = 2;
+}
+
+enum EgaisWriteOffStatus {
+  EGAIS_WRITE_OFF_STATUS_UNSPECIFIED = 0;
+  EGAIS_WRITE_OFF_STATUS_QUEUED = 1;
+  EGAIS_WRITE_OFF_STATUS_AWAITING_TICKET = 2;
+  EGAIS_WRITE_OFF_STATUS_CONFIRMED = 3;
+  EGAIS_WRITE_OFF_STATUS_REJECTED = 4;
+  EGAIS_WRITE_OFF_STATUS_NEEDS_REVIEW = 5;
+}
+
+message EgaisWriteOff {
+  SubmitEgaisWriteOffRequest request = 1;
+  string requested_by = 2;
+  EgaisWriteOffStatus status = 3;
+  string status_code = 4;
+  string transport_id = 5;
+  string registration_id = 6;
+  string stock_document_id = 7;
+}
+
+message RefreshEgaisInboxRequest {
+  string id = 1;
+  string connection = 2;
+  string business_date = 3;
+  int32 offset = 4;
+  int32 page_size = 5;
+}
+
+message RefreshEgaisInboxReply {
+  EgaisRefresh refresh = 1;
+  bool duplicate = 2;
+}
+
+message GetEgaisRefreshRequest {
+  string id = 1;
+}
+
+message EgaisRefresh {
+  string id = 1;
+  retail.integrations.v1.ExchangeStatus status = 2;
+  string result_code = 3;
+  int32 attempts = 4;
+  EgaisRefreshResult result = 5;
+  string requested_by = 6;
+}
+
+message EgaisRefreshResult {
+  int32 added = 1;
+  int32 unchanged = 2;
+  int32 invalid = 3;
+  int32 conflicts = 4;
+  int32 next_offset = 5;
+  bool has_more = 6;
+  int32 unavailable = 7;
+  int32 act_tickets_applied = 8;
+  int32 supplier_replies_applied = 9;
+  int32 register_replies_applied = 10;
+  int32 write_off_tickets_applied = 11;
+}
+
+message UtmRefreshCommand {
+  string connection = 1;
+  string participant_id = 2;
+  int32 offset = 3;
+  int32 page_size = 4;
+}
+
+message ListEgaisWaybillsRequest {
+  string connection = 1;
+  int64 after_position = 2;
+  int32 page_size = 3;
+}
+
+message ListEgaisWaybillsReply {
+  repeated EgaisWaybillSummary waybills = 1;
+  int64 next_position = 2;
+  bool has_more = 3;
+}
+
+message GetEgaisWaybillRequest {
+  string connection = 1;
+  string id = 2;
+}
+
+enum EgaisWaybillStatus {
+  EGAIS_WAYBILL_STATUS_UNSPECIFIED = 0;
+  EGAIS_WAYBILL_STATUS_AWAITING_REGISTRATION = 1;
+  EGAIS_WAYBILL_STATUS_PENDING_ACCEPTANCE = 2;
+  EGAIS_WAYBILL_STATUS_NEEDS_REVIEW = 3;
+  EGAIS_WAYBILL_STATUS_DECISION_RECORDED = 4;
+}
+
+message EgaisWaybillSummary {
+  string id = 1;
+  int64 position = 2;
+  string transport_id = 3;
+  string sender_id = 4;
+  string sender_name = 5;
+  string recipient_id = 6;
+  string sender_identity = 7;
+  string number = 8;
+  string date = 9;
+  string registration_id = 10;
+  EgaisWaybillStatus status = 11;
+  string review_code = 12;
+  string received_at_utc = 13;
+  int32 line_count = 14;
+  EgaisAct act = 15;
+}
+
+message EgaisWaybill {
+  EgaisWaybillSummary summary = 1;
+  repeated EgaisWaybillLine lines = 2;
+}
+
+message EgaisWaybillLine {
+  string identity = 1;
+  string alcohol_code = 2;
+  string product_name = 3;
+  string quantity = 4;
+  string unit_type = 5;
+  string previous_form2 = 6;
+  string registered_form2 = 7;
+  string unit_price = 8;
+}
+
+message EgaisRegistration {
+  string id = 1;
+  map<string, string> form2_by_line = 2;
+}
+
+enum EgaisActDecision {
+  EGAIS_ACT_DECISION_UNSPECIFIED = 0;
+  EGAIS_ACT_DECISION_ACCEPT = 1;
+  EGAIS_ACT_DECISION_REFUSE = 2;
+  EGAIS_ACT_DECISION_DIFFERENCES = 3;
+}
+
+enum EgaisActStatus {
+  EGAIS_ACT_STATUS_UNSPECIFIED = 0;
+  EGAIS_ACT_STATUS_QUEUED = 1;
+  EGAIS_ACT_STATUS_AWAITING_TICKET = 2;
+  EGAIS_ACT_STATUS_CONFIRMED = 3;
+  EGAIS_ACT_STATUS_AWAITING_SUPPLIER = 4;
+  EGAIS_ACT_STATUS_REJECTED = 5;
+  EGAIS_ACT_STATUS_NEEDS_REVIEW = 6;
+  EGAIS_ACT_STATUS_SUPPLIER_REJECTED = 7;
+}
+
+message EgaisDifference {
+  string identity = 1;
+  string actual_quantity = 2;
+  repeated string refused_marks = 3;
+}
+
+message SubmitEgaisActRequest {
+  string id = 1;
+  string connection = 2;
+  string waybill_id = 3;
+  string business_date = 4;
+  EgaisActDecision decision = 5;
+  string note = 6;
+  repeated EgaisDifference differences = 7;
+  optional bool change_ownership = 8;
+}
+
+message SubmitEgaisActReply {
+  EgaisAct act = 1;
+  bool duplicate = 2;
+}
+
+message GetEgaisActRequest {
+  string connection = 1;
+  string id = 2;
+}
+
+message EgaisAct {
+  string id = 1;
+  string waybill_id = 2;
+  string decision_by = 3;
+  string registration_id = 4;
+  string date = 5;
+  EgaisActDecision decision = 6;
+  EgaisActStatus status = 7;
+  string status_code = 8;
+  string transport_id = 9;
+  string stock_receipt_id = 10;
+}
+
+message PostEgaisReceiptRequest {
+  string connection = 1;
+  string act_id = 2;
+  string warehouse_id = 3;
+  string supplier_id = 4;
+  repeated EgaisReceiptLineMapping lines = 5;
+}
+
+message EgaisReceiptLineMapping {
+  string identity = 1;
+  string product_id = 2;
+  // Decimal number of stock units per unit from the waybill.
+  string stock_units_per_waybill_unit = 3;
+  optional int64 unit_cost_kopecks = 4;
+  string expiration_date = 5;
+}
+
+message PostEgaisReceiptReply {
+  string document_id = 1;
+  bool duplicate = 2;
+}
+
+message RequestEgaisRegisterBalanceRequest {
+  string id = 1;
+  string connection = 2;
+  string business_date = 3;
+  repeated string warehouse_ids = 4;
+}
+
+message RequestEgaisRegisterBalanceReply {
+  EgaisRegisterBalance balance = 1;
+  bool duplicate = 2;
+}
+
+message GetEgaisRegisterBalanceRequest {
+  string id = 1;
+  string connection = 2;
+  int32 offset = 3;
+  int32 page_size = 4;
+}
+
+enum EgaisRegisterStatus {
+  EGAIS_REGISTER_STATUS_UNSPECIFIED = 0;
+  EGAIS_REGISTER_STATUS_QUEUED = 1;
+  EGAIS_REGISTER_STATUS_AWAITING_REPLY = 2;
+  EGAIS_REGISTER_STATUS_READY = 3;
+  EGAIS_REGISTER_STATUS_REJECTED = 4;
+  EGAIS_REGISTER_STATUS_NEEDS_REVIEW = 5;
+}
+
+enum EgaisRegisterLineStatus {
+  EGAIS_REGISTER_LINE_STATUS_UNSPECIFIED = 0;
+  EGAIS_REGISTER_LINE_STATUS_MATCHED = 1;
+  EGAIS_REGISTER_LINE_STATUS_QUANTITY_DIFFERS = 2;
+  EGAIS_REGISTER_LINE_STATUS_ONLY_EGAIS = 3;
+  EGAIS_REGISTER_LINE_STATUS_ONLY_WAREHOUSE = 4;
+  EGAIS_REGISTER_LINE_STATUS_MAPPING_CONFLICT = 5;
+}
+
+message EgaisRegisterBalance {
+  string id = 1;
+  string requested_by = 2;
+  EgaisRegisterStatus status = 3;
+  string status_code = 4;
+  string transport_id = 5;
+  repeated string warehouse_ids = 6;
+  string egais_balance_at = 7;
+  string compared_at_utc = 8;
+  int32 line_count = 9;
+  repeated EgaisRegisterLine lines = 10;
+  int32 next_offset = 11;
+  bool has_more = 12;
+  bool scheduled = 13;
+}
+
+message SetEgaisRegisterScheduleRequest {
+  string connection = 1;
+  bool enabled = 2;
+  int32 interval_minutes = 3;
+  repeated string warehouse_ids = 4;
+}
+
+message GetEgaisRegisterScheduleRequest {
+  string connection = 1;
+}
+
+message EgaisRegisterSchedule {
+  string id = 1;
+  string connection = 2;
+  bool enabled = 3;
+  int32 interval_minutes = 4;
+  repeated string warehouse_ids = 5;
+  string configured_by = 6;
+  string next_run_at_utc = 7;
+  string status_code = 8;
+  EgaisRegisterBalance latest_run = 9;
+}
+
+message EgaisRegisterLine {
+  string form2_id = 1;
+  string alcohol_code = 2;
+  EgaisRegisterLineStatus status = 3;
+  string egais_quantity = 4;
+  string product_id = 5;
+  optional int64 warehouse_quantity_milli = 6;
+  string egais_quantity_in_stock_units = 7;
+}
+
+message UtmRegisterCommand {
+  string connection = 1;
+  string participant_id = 2;
+  repeated string warehouse_ids = 3;
+}
+
+message UtmRegisterComparison {
+  string egais_balance_at = 1;
+  repeated EgaisRegisterLine lines = 2;
+}

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
+    <Protobuf Include="../../contracts/events.proto" GrpcServices="Client" />
+    <Protobuf Include="../../contracts/audit.proto" GrpcServices="Client" />
+    <Protobuf Include="../../contracts/integrations.proto" GrpcServices="Client" />
+    <Protobuf Include="../../contracts/egais.proto" ProtoRoot="../../contracts" GrpcServices="Client" />
+    <ProjectReference Include="../../src/Retail.Register/Retail.Register.csproj" />
+    <Compile Include="../../src/Shared/RegisterReceiptSignature.cs" Link="RegisterReceiptSignature.cs" />
+  </ItemGroup>
+</Project>
+

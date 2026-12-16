@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package retail.prototype.v1;
+option csharp_namespace = "Retail.Prototype.V1";
+
+service EventJournal {
+  rpc Append(AppendEventRequest) returns (AppendEventReply);
+}
+
+message AppendEventRequest {
+  string event_id = 1;
+  string event_type = 2;
+  bytes payload = 3;
+}
+
+message AppendEventReply {
+  int64 sequence = 1;
+  bool duplicate = 2;
+}
+

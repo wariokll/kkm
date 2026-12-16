@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package retail.audit.v1;
+option csharp_namespace = "Retail.Audit.V1";
+
+service AuditJournal {
+  rpc ListEntries(ListEntriesRequest) returns (ListEntriesReply);
+  rpc VerifyChain(VerifyChainRequest) returns (VerifyChainReply);
+}
+
+message AuditEntry {
+  int64 position = 1;
+  string occurred_at_utc = 2;
+  string actor_id = 3;
+  string action = 4;
+  string subject_id = 5;
+  bytes previous_hash = 6;
+  bytes hash = 7;
+}
+
+message ListEntriesRequest {
+  int64 after_position = 1;
+  int32 page_size = 2;
+}
+
+message ListEntriesReply {
+  repeated AuditEntry entries = 1;
+  bool has_more = 2;
+}
+
+message VerifyChainRequest {}
+
+message VerifyChainReply {
+  bool valid = 1;
+  int64 checked_entries = 2;
+  int64 first_invalid_position = 3;
+}

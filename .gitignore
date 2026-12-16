@@ -1,0 +1,7 @@
+.local/
+/artifacts/
+**/bin/
+**/obj/
+TestResults/
+.vs/
+

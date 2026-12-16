@@ -1,0 +1,86 @@
+syntax = "proto3";
+
+package retail.integrations.v1;
+option csharp_namespace = "Retail.Integrations.V1";
+
+service IntegrationExchange {
+  rpc PublishRule(IntegrationRule) returns (IntegrationRule);
+  rpc ResolveRule(ResolveIntegrationRuleRequest) returns (IntegrationRule);
+  rpc Enqueue(EnqueueIntegrationRequest) returns (EnqueueIntegrationReply);
+  rpc GetOperation(GetIntegrationOperationRequest) returns (IntegrationOperation);
+  rpc ListHistory(ListIntegrationHistoryRequest) returns (ListIntegrationHistoryReply);
+}
+
+message IntegrationRule {
+  string id = 1;
+  string adapter = 2;
+  string operation = 3;
+  string effective_from = 4;
+  bool enabled = 5;
+  bytes configuration = 6;
+  string secret_reference = 7;
+}
+
+message ResolveIntegrationRuleRequest {
+  string adapter = 1;
+  string operation = 2;
+  string business_date = 3;
+}
+
+message EnqueueIntegrationRequest {
+  string id = 1;
+  string adapter = 2;
+  string operation = 3;
+  string business_date = 4;
+  bytes payload = 5;
+}
+
+message EnqueueIntegrationReply {
+  IntegrationOperation operation = 1;
+  bool duplicate = 2;
+}
+
+message GetIntegrationOperationRequest {
+  string id = 1;
+}
+
+enum ExchangeStatus {
+  EXCHANGE_STATUS_UNSPECIFIED = 0;
+  EXCHANGE_STATUS_QUEUED = 1;
+  EXCHANGE_STATUS_RUNNING = 2;
+  EXCHANGE_STATUS_SUCCEEDED = 3;
+  EXCHANGE_STATUS_REJECTED = 4;
+  EXCHANGE_STATUS_NEEDS_REVIEW = 5;
+}
+
+message IntegrationOperation {
+  string id = 1;
+  string rule_id = 2;
+  string adapter = 3;
+  string operation = 4;
+  string business_date = 5;
+  string requested_by = 6;
+  ExchangeStatus status = 7;
+  int32 attempts = 8;
+  string result_code = 9;
+  bytes result = 10;
+}
+
+message ListIntegrationHistoryRequest {
+  string id = 1;
+  int64 after_position = 2;
+  int32 page_size = 3;
+}
+
+message IntegrationHistoryEntry {
+  int64 position = 1;
+  int32 attempt = 2;
+  ExchangeStatus status = 3;
+  string code = 4;
+  string occurred_at_utc = 5;
+}
+
+message ListIntegrationHistoryReply {
+  repeated IntegrationHistoryEntry entries = 1;
+  bool has_more = 2;
+}
