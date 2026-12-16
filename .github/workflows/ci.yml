@@ -78,7 +78,28 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y rpm cpio
+          sudo apt-get install -y rpm cpio curl ca-certificates gpg
+          if [[ ! -x /usr/lib/postgresql/17/bin/initdb ]]; then
+            # Install runner dependencies only; the smoke creates its own isolated cluster.
+            if ! apt-cache show postgresql-17 >/dev/null 2>&1; then
+              sudo install -d /usr/share/postgresql-common/pgdg
+              key=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+              sudo curl -q --proto '=https' --fail --silent --show-error \
+                -o "$key" https://www.postgresql.org/media/keys/ACCC4CF8.asc
+              fingerprint=$(gpg --batch --show-keys --with-colons "$key" |
+                awk -F: '$1=="pub" {primary=1} $1=="fpr" && primary {print $10; primary=0}')
+              test "$fingerprint" = B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+              . /etc/os-release
+              echo "deb [signed-by=$key] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+                | sudo tee /etc/apt/sources.list.d/kkm-postgresql.list >/dev/null
+              sudo apt-get update
+            fi
+            sudo apt-get install -y --no-install-recommends postgresql-common
+            sudo sh -c 'printf "%s\n" "create_main_cluster = false" >> /etc/postgresql-common/createcluster.conf'
+            sudo apt-get install -y --no-install-recommends postgresql-17
+          fi
+          export PG_BIN=/usr/lib/postgresql/17/bin
+          export RETAIL_PACKAGE_SERVER_SMOKE=1
           version=0.1.0~ci.${GITHUB_RUN_NUMBER}
           for app in Retail.Server Retail.Register.Desktop Retail.BackOffice.Desktop; do
             dotnet publish "src/$app/$app.csproj" -c Release -r linux-x64 --self-contained true -o ".local/package-build/$app"

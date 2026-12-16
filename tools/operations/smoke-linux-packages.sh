@@ -4,6 +4,8 @@ set -euo pipefail
 version=${1:?Usage: smoke-linux-packages.sh VERSION ARTIFACTS [deb|rpm]}
 artifacts="$(cd "${2:?Missing artifacts directory}" && pwd)"
 format=${3:-deb}
+server_smoke=${RETAIL_PACKAGE_SERVER_SMOKE:-0}
+[[ "$server_smoke" == 0 || "$server_smoke" == 1 ]] || { echo 'RETAIL_PACKAGE_SERVER_SMOKE must be 0 or 1' >&2; exit 1; }
 [[ "$version" =~ ^[0-9][0-9a-zA-Z.+~-]*$ ]] || { echo 'Invalid version' >&2; exit 1; }
 [[ "$format" == deb || "$format" == rpm ]] || { echo 'Format must be deb or rpm' >&2; exit 1; }
 tmp="$(mktemp -d)"
@@ -47,4 +49,10 @@ from pathlib import Path
 data = json.loads(Path(sys.argv[1]).read_text())
 assert isinstance(data, dict) and "OpenShift" in data and data["OpenShift"] is None, data
 PY
-printf 'PASS %s: all packages extracted; register emulator started with closed shift\n' "$format"
+if [[ "$server_smoke" == 1 ]]; then
+    bash "$(dirname "${BASH_SOURCE[0]}")/smoke-linux-server.sh" \
+        "$root/opt/retail/Retail.Server/Retail.Server"
+    printf 'PASS %s: packages extracted; server passed HTTP/2 readiness and shutdown; register emulator shift closed\n' "$format"
+else
+    printf 'PASS %s: all packages extracted; register emulator started with closed shift\n' "$format"
+fi
