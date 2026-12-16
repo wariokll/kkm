@@ -115,6 +115,26 @@ must_refuse op update "$root/approved.zip" "$digest" --start "$start" --through 
 grep -q 'Register has pending work' "$root/refusal"
 sql "$data/stock-cache.db" "DELETE FROM pending_bonus_payment WHERE receipt_id='fixture';" > /dev/null
 sha256sum -- "$data/"*.db > "$root/before.sha"
+pointer="$root/bin-root/active.json"
+cp -- "$pointer" "$root/before.active.json"
+find "$root/bin-root/releases" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort > "$root/versions"
+op plan "$root/approved.zip" "$digest" > "$root/plan.json"
+python3 - "$root/plan.json" "$digest" <<'PYTHON'
+import json
+import sys
+with open(sys.argv[1]) as source:
+    report = json.load(source)
+assert report["version"] == "0.1.0"
+assert report["candidate_version"] == "0.1.1"
+assert report["storage"] == "sqlcipher"
+assert report["sha256"] == sys.argv[2]
+assert report["authorizes_update"] is False
+PYTHON
+RETAIL_SQLITE_KEY_FILE="$root/wrong-key" must_refuse op plan "$root/approved.zip" "$digest"
+cmp -- "$pointer" "$root/before.active.json"
+find "$root/bin-root/releases" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | cmp - "$root/versions"
+sha256sum -c "$root/before.sha"
+assert_no_sidecars
 op update "$root/approved.zip" "$digest" --start "$start" --through "$through"
 op check | grep -q '"version": "0.1.1"'
 assert_no_sidecars
@@ -122,4 +142,4 @@ op rollback --start "$start" --through "$through"
 op check | grep -q '"version": "0.1.0"'
 assert_no_sidecars
 sha256sum -c "$root/before.sha"
-echo 'PASS: SQLCipher WAL readiness, safe refusals, controlled update/rollback, no database writes or sidecars'
+echo 'PASS: SQLCipher WAL readiness and dry run, safe refusals, controlled update/rollback, no database writes or sidecars'

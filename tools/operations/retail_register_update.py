@@ -2,6 +2,7 @@
 import argparse
 from contextlib import closing, contextmanager
 import datetime as dt
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -103,21 +104,21 @@ def database_signature(data):
     return signature
 
 
-def verify_release_data(data, exe, lock, storage):
+def verify_release_data(data, exe, lock, storage, probe_parent=None):
     before = database_signature(data)
     if storage == "plain":
         verify_quiet(data)
     else:
-        verify_cipher(data, exe, lock)
+        verify_cipher(data, exe, lock, probe_parent)
     if database_signature(data) != before:
         raise ValueError("Register data changed during readiness inspection")
     return before
 
 
-def verify_cipher(data, exe, lock):
+def verify_cipher(data, exe, lock, probe_parent=None):
     # Do not let an older binary interpret an unknown readiness flag as a
     # GUI launch on real data. The version handshake gets no data/lease/key.
-    if probe_capability(exe, "--managed-register-cipher-contract") != CIPHER_CONTRACT:
+    if probe_capability(exe, "--managed-register-cipher-contract", probe_parent) != CIPHER_CONTRACT:
         raise ValueError("This release has no verified SQLCipher maintenance probe")
     keep = {"PATH", "HOME", "USERPROFILE", "SystemRoot", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR",
             "DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "DOTNET_EnableDiagnostics", *CIPHER_ENV}
@@ -220,19 +221,20 @@ def binary(path, rid):
     return path / ("Retail.Register.Desktop.exe" if rid.startswith("win-") else "Retail.Register.Desktop")
 
 
-def probe_capability(exe, option):
-    keep = {"PATH", "HOME", "USERPROFILE", "SystemRoot", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR",
-            "DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_ARM64", "DOTNET_EnableDiagnostics"}
+def probe_capability(exe, option, parent=None):
+    keep = {"PATH", "SystemRoot", "SYSTEMROOT", "WINDIR", "DOTNET_ROOT", "DOTNET_ROOT_X64",
+            "DOTNET_ROOT_ARM64", "DOTNET_EnableDiagnostics"}
     environment = {k: v for k, v in os.environ.items() if k in keep}
-    with tempfile.TemporaryDirectory(prefix="retail-capabilities-") as work:
-        environment.update(RETAIL_KKT_DRIVER="emulator", RETAIL_REGISTER_DATA=work)
+    with tempfile.TemporaryDirectory(prefix="retail-capabilities-", dir=parent) as work:
+        environment.update(RETAIL_KKT_DRIVER="emulator", RETAIL_REGISTER_DATA=work, HOME=work,
+                           USERPROFILE=work, TMPDIR=work, TMP=work, TEMP=work)
         result = sp.run([str(exe), option], cwd=work, env=environment, stderr=sp.DEVNULL,
                         stdout=sp.PIPE, timeout=20, check=False)
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def capabilities(exe):
-    if probe_capability(exe, "--managed-register-capabilities") != CAPABILITY:
+def capabilities(exe, parent=None):
+    if probe_capability(exe, "--managed-register-capabilities", parent) != CAPABILITY:
         raise ValueError("Register binary has no compatible controlled-emulator contract")
 
 
@@ -288,16 +290,44 @@ def pack(publish, output, version, previous):
         return {"sha256": retail_ops.sha256(file), "manifest": item}
 
 
-def extract(package, digest, scratch):
+@contextmanager
+def verified_package(package, digest, scratch):
     if not common.DIGEST.fullmatch(digest):
         raise ValueError("Use a lowercase SHA-256 from an independent release receipt")
-    with package.open("rb") as file:
-        if retail_ops.sha256(file) != digest:
+    if not stat.S_ISREG(package.lstat().st_mode):
+        raise ValueError("Package must be a readable regular file")
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(package, flags)
+    with os.fdopen(fd, "rb") as source, tempfile.TemporaryFile(dir=scratch) as staged:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("Package must be a readable regular file")
+        if info.st_size > LIMIT:
+            raise ValueError("Package exceeds supported size")
+        checksum, size = hashlib.sha256(), 0
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            size += len(chunk)
+            if size > LIMIT:
+                raise ValueError("Package exceeds supported size")
+            checksum.update(chunk)
+            staged.write(chunk)
+        if checksum.hexdigest() != digest:
             raise ValueError("Package checksum mismatch")
+        # Parse only the protected bytes just hashed, not a mutable source file.
+        staged.flush()
+        staged.seek(0)
+        yield staged
+
+
+def extract(package, digest, scratch):
+    with verified_package(package, digest, scratch) as file:
         with zipfile.ZipFile(file) as archive:
             items = archive.infolist()
             if len(items) > 4001 or sum(entry.file_size for entry in items) > LIMIT:
                 raise ValueError("Package exceeds supported size")
+            if any(entry.flag_bits & 1 or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                   for entry in items):
+                raise ValueError("Package uses encrypted entries or an unsupported compression method")
             info = archive.getinfo("release.json")
             if info.file_size > 8192:
                 raise ValueError("Oversized register manifest")
@@ -382,15 +412,66 @@ def enroll(root, data, publish, version):
     return item
 
 
+def verify_current(root, data, lock, probe_parent=None):
+    state = read_enrolled(root, data)
+    verify_mode(state)
+    exe = binary(release(root, state["current"]), common.rid())
+    before = verify_release_data(data, exe, lock, state["storage"], probe_parent)
+    return state, before
+
+
+def verify_candidate(data, lock, current, before, package, digest, scratch, probe_parent=None):
+    """The same manifest, binary and register-data checks for plan and update."""
+    item = extract(package, digest, scratch)
+    if item["previous"] != current["current"]["version"]:
+        raise ValueError("Package requires a different predecessor")
+    candidate = binary(scratch / "register", common.rid())
+    capabilities(candidate, probe_parent)
+    if verify_release_data(data, candidate, lock, current["storage"], probe_parent) != before:
+        raise ValueError("Register data changed between release inspections")
+    return item
+
+
+def readiness(state):
+    return {"shift_open": False, "pending": 0, "schemas": SCHEMA, "storage": state["storage"],
+            "version": state["current"]["version"], "generation": state["current"]["id"]}
+
+
+def plan_scratch_parent(root, data):
+    # gettempdir() probes candidate folders by writing files, and can fall
+    # back to cwd. A plan must not even probe inside enrollment/data.
+    configured = [Path(os.environ[name]).resolve() for name in ("TMPDIR", "TEMP", "TMP")
+                  if os.environ.get(name)]
+    parent = configured[0] if configured else (
+        (Path(os.environ.get("SystemRoot", "C:/Windows")) / "Temp").resolve()
+        if os.name == "nt" else Path("/tmp").resolve()
+    )
+    if any(path.is_relative_to(directory.resolve()) for path in [*configured, parent]
+           for directory in (root, data)):
+        raise ValueError("Plan scratch must be outside the enrolled release and data directories")
+    return parent
+
+
+def plan(root, data, package, digest):
+    """Inspect an approved candidate without creating an enrolled release."""
+    check_directory(data)
+    read_enrolled(root, data)
+    temporary_parent = plan_scratch_parent(root, data)
+    with lease(data) as lock:
+        with tempfile.TemporaryDirectory(prefix="retail-register-plan-", dir=temporary_parent) as work:
+            scratch = Path(work)
+            current, before = verify_current(root, data, lock, probe_parent=scratch)
+            item = verify_candidate(data, lock, current, before, package, digest, scratch, probe_parent=scratch)
+        return {**readiness(current), "candidate_version": item["version"],
+                "sha256": digest, "authorizes_update": False}
+
+
 def switch(root, data, start, through, package=None, digest=None):
     check_directory(data)
     window(start, through)
     read_enrolled(root, data)
     with lease(data) as lock:
-        current = read_enrolled(root, data)
-        verify_mode(current)
-        exe = binary(release(root, current["current"]), common.rid())
-        before = verify_release_data(data, exe, lock, current["storage"])
+        current, before = verify_current(root, data, lock)
         if package is None:
             if current.get("previous") is None:
                 raise ValueError("No previous register release")
@@ -406,14 +487,8 @@ def switch(root, data, start, through, package=None, digest=None):
         scratch = root / "releases" / target_id
         scratch.mkdir(mode=0o700)
         try:
-            item = extract(package, digest, scratch)
-            if item["previous"] != current["current"]["version"]:
-                raise ValueError("Package requires a different predecessor")
+            item = verify_candidate(data, lock, current, before, package, digest, scratch)
             target = {"id": target_id, "version": item["version"]}
-            candidate = binary(release(root, target), common.rid())
-            capabilities(candidate)
-            if verify_release_data(data, candidate, lock, current["storage"]) != before:
-                raise ValueError("Register data changed between release inspections")
             window(start, through)
             # Do not delete the staged files on a post-replace fsync error.
         except BaseException:
@@ -427,12 +502,8 @@ def check(root, data):
     check_directory(data)
     read_enrolled(root, data)
     with lease(data) as lock:
-        state = read_enrolled(root, data)
-        verify_mode(state)
-        exe = binary(release(root, state["current"]), common.rid())
-        verify_release_data(data, exe, lock, state["storage"])
-        return {"shift_open": False, "pending": 0, "schemas": SCHEMA, "storage": state["storage"],
-                "version": state["current"]["version"], "generation": state["current"]["id"]}
+        state, _ = verify_current(root, data, lock)
+        return readiness(state)
 
 
 def launch(root, data):
@@ -467,8 +538,10 @@ def main():
     package.add_argument("version")
     package.add_argument("previous")
     update = sub.add_parser("update")
-    update.add_argument("package", type=Path)
-    update.add_argument("digest")
+    preview = sub.add_parser("plan", help="inspect a trusted candidate without activating it")
+    for action in (update, preview):
+        action.add_argument("package", type=Path)
+        action.add_argument("digest")
     rollback = sub.add_parser("rollback")
     for action in (update, rollback):
         action.add_argument("--start", type=dt.datetime.fromisoformat, required=True)
@@ -491,6 +564,8 @@ def main():
             result = enroll(root, data, args.published.resolve(), args.version)
         elif args.action == "update":
             result = switch(root, data, args.start, args.through, args.package, args.digest)
+        elif args.action == "plan":
+            result = plan(root, data, args.package, args.digest)
         else:
             result = switch(root, data, args.start, args.through)
     print(json.dumps(result, sort_keys=True))

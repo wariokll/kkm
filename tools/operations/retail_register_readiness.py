@@ -81,12 +81,13 @@ def active_release(root, data):
     return state
 
 
-def check_one(root, data):
+def check_one(root, data, package=None, digest=None):
     try:
         start = active_release(root, data)
         # Reuse the same enrolled-emulator, locking, integrity, shift and queue checks
         # as the single-register updater. Do not separately open its SQLite files.
-        result = sp.run([sys.executable, "-B", str(STATUS_SCRIPT), "--root", str(root), "--data", str(data), "check"],
+        action = ["check"] if package is None else ["plan", str(package), digest]
+        result = sp.run([sys.executable, "-B", str(STATUS_SCRIPT), "--root", str(root), "--data", str(data), *action],
                         stdin=sp.DEVNULL, capture_output=True, check=False)
         if result.returncode:
             try:
@@ -98,6 +99,8 @@ def check_one(root, data):
                 "Fiscal shift is open": "shift_open",
                 "Register has pending work": "pending_operations",
                 "Unknown local database schema": "unknown_schema",
+                "Package checksum mismatch": "package_checksum",
+                "Package requires a different predecessor": "package_predecessor",
             }.get(error if isinstance(error, str) else None)
             return {"status": "blocked", **({"reason": reason} if reason else {})}
         report = json.loads(result.stdout)
@@ -111,15 +114,53 @@ def check_one(root, data):
                 report.get("generation") != start["current"]["id"] or
                 start != active_release(root, data)):
             return {"status": "changed_during_check"}
-        return {"status": "ready_at_check", "version": start["current"]["version"], "storage": storage}
+        details = {"version": start["current"]["version"], "storage": storage}
+        if package is not None:
+            candidate = report.get("candidate_version")
+            if (report.get("sha256") != digest or report.get("authorizes_update") is not False
+                    or updater.common.version(candidate) <= updater.common.version(details["version"])):
+                return {"status": "unknown"}
+            return {"status": "candidate_checked", **details, "candidate_version": candidate}
+        return {"status": "ready_at_check", **details}
     except (OSError, ValueError, KeyError, TypeError, sp.SubprocessError):
         return {"status": "unknown"}
+
+
+def validate_package(path, digest, registers):
+    if not updater.common.DIGEST.fullmatch(digest):
+        raise ValueError("Invalid package digest")
+    actual = path.resolve(strict=True)
+    metadata = actual.stat()
+    if (path.absolute() != actual or not stat.S_ISREG(metadata.st_mode) or
+            any(actual.is_relative_to(directory) for _, root, data in registers for directory in (root, data))):
+        raise ValueError("Use a regular package outside all registered directories")
+    return actual
+
+
+def rollout_plan(registers, package, digest):
+    checks = []
+    stopped_at = None
+    for name, root, data in registers:
+        if stopped_at is None:
+            result = check_one(root, data, package, digest)
+            if result["status"] != "candidate_checked":
+                stopped_at = name
+        else:
+            result = {"status": "not_checked_after_stop"}
+        checks.append({"name": name, **result})
+    return {"package_sha256": digest, "stopped_at": stopped_at, "registers": checks,
+            "mode": "rollout_dry_run", "on_failure": "stop_before_next",
+            "recheck_before_install": True}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
+    parser.add_argument("--package", type=Path, help="trusted candidate for ordered rollout dry run")
+    parser.add_argument("--sha256", help="expected digest from an independent release receipt")
     args = parser.parse_args()
+    if (args.package is None) != (args.sha256 is None):
+        parser.error("--package and --sha256 are required together")
     if not sys.platform.startswith("linux") or os.geteuid() == 0:
         parser.error("Use a non-root Linux operator account")
     if os.environ.get("RETAIL_KKT_DRIVER") != "emulator":
@@ -130,11 +171,21 @@ def main():
         # Never leak paths or copy arbitrary manifest content into the output.
         print(json.dumps({"error": "invalid_local_manifest"}), file=sys.stderr)
         return 2
-    checks = [{"name": name, **check_one(root, data)} for name, root, data in registers]
-    print(json.dumps({"checked_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
-                      "registers": checks, "scope": "local_emulators_only",
-                      "authorizes_update": False}, sort_keys=True))
-    return 0 if all(check["status"] == "ready_at_check" for check in checks) else 1
+    if args.package is None:
+        checks = [{"name": name, **check_one(root, data)} for name, root, data in registers]
+        report = {"registers": checks}
+        passed = all(check["status"] == "ready_at_check" for check in checks)
+    else:
+        try:
+            package = validate_package(args.package, args.sha256, registers)
+        except (OSError, ValueError):
+            print(json.dumps({"error": "invalid_local_package"}), file=sys.stderr)
+            return 2
+        report = rollout_plan(registers, package, args.sha256)
+        passed = report["stopped_at"] is None
+    print(json.dumps({"checked_utc": dt.datetime.now(dt.timezone.utc).isoformat(), **report,
+                      "scope": "local_emulators_only", "authorizes_update": False}, sort_keys=True))
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

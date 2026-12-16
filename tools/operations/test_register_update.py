@@ -1,4 +1,5 @@
 import datetime as dt
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -210,3 +211,79 @@ class RegisterReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "All three"):
                 update.check(self.root, self.data)
         probe.assert_not_called()
+
+    @patch("retail_register_update.capabilities")
+    def test_plan_inspects_exact_candidate_and_never_enrolls(self, _):
+        previous = update.enroll(self.root, self.data, self.publish, "0.1.0")
+        package = update.pack(self.publish, self.package, "0.1.1", "0.1.0")
+        before_files = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        before_databases = self.stock.read_bytes(), self.fiscal.read_bytes()
+        scratch_parent = self.root.parent / "scratch"
+        scratch_parent.mkdir()
+        with patch.dict(os.environ, {"TMPDIR": str(scratch_parent)}):
+            result = update.plan(self.root, self.data, self.package, package["sha256"])
+        self.assertEqual(result, {"version": "0.1.0", "generation": previous["id"], "storage": "plain",
+                                  "pending": 0, "shift_open": False, "schemas": update.SCHEMA,
+                                  "candidate_version": "0.1.1", "sha256": package["sha256"],
+                                  "authorizes_update": False})
+        self.assertEqual(before_files, {p.relative_to(self.root): p.read_bytes()
+                                       for p in self.root.rglob("*") if p.is_file()})
+        self.assertEqual(before_databases, (self.stock.read_bytes(), self.fiscal.read_bytes()))
+        self.assertEqual(list(scratch_parent.iterdir()), [])
+        self.assertFalse((self.data / update.LEASE).exists())
+
+    @patch("retail_register_update.capabilities")
+    def test_plan_refuses_wrong_digest_predecessor_and_open_shift(self, capability):
+        update.enroll(self.root, self.data, self.publish, "0.1.0")
+        wrong = update.pack(self.publish, self.package, "0.1.2", "0.1.1")
+        capability.reset_mock()
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            update.plan(self.root, self.data, self.package, "0" * 64)
+        with self.assertRaisesRegex(ValueError, "predecessor"):
+            update.plan(self.root, self.data, self.package, wrong["sha256"])
+        self.execute(self.fiscal, "INSERT INTO fiscal_emulator_shift VALUES(NULL);")
+        with self.assertRaisesRegex(ValueError, "shift is open"):
+            update.plan(self.root, self.data, self.package, wrong["sha256"])
+        capability.assert_not_called()
+        self.assertFalse((self.data / update.LEASE).exists())
+
+    @patch("retail_register_update.capabilities")
+    def test_plan_unsafe_temporary_path_fails_before_temp_probe(self, _):
+        update.enroll(self.root, self.data, self.publish, "0.1.0")
+        alias = self.root.parent / "external-link"
+        alias.symlink_to(self.data, target_is_directory=True)
+        for setting, path in (("TMPDIR", str(self.root / "no-create")), ("TEMP", str(alias))):
+            with self.subTest(setting=setting), patch.dict(os.environ, {setting: path}), \
+                patch("retail_register_update.tempfile.TemporaryDirectory") as mkdir, \
+                patch("retail_register_update.tempfile.gettempdir") as probe:
+                with self.assertRaisesRegex(ValueError, "scratch must be outside"):
+                    update.plan(self.root, self.data, self.package, "0" * 64)
+                mkdir.assert_not_called()
+                probe.assert_not_called()
+        self.assertFalse((self.data / update.LEASE).exists())
+
+    @patch("retail_register_update.capabilities")
+    def test_plan_never_opens_nonregular_or_unreadable_candidate(self, _):
+        update.enroll(self.root, self.data, self.publish, "0.1.0")
+        directory = self.root.parent
+        supplied = [directory]
+        if hasattr(os, "mkfifo"):
+            fifo = directory / "offered.fifo"
+            os.mkfifo(fifo)
+            supplied.append(fifo)
+        alias = directory / "operator-alias"
+        alias.symlink_to(self.stock)
+        supplied.append(alias)
+        for path in supplied:
+            with self.subTest(path=path.name), self.assertRaisesRegex(ValueError, "regular file"):
+                update.plan(self.root, self.data, path, "0" * 64)
+        with self.assertRaises(FileNotFoundError):
+            update.plan(self.root, self.data, self.package, "0" * 64)
+
+    def test_extraction_uses_same_privately_verified_bytes(self):
+        original = b"approved candidate bytes"
+        self.package.write_bytes(original)
+        digest = hashlib.sha256(original).hexdigest()
+        with update.verified_package(self.package, digest, self.root.parent) as verified:
+            self.package.write_bytes(b"candidate changed")
+            self.assertEqual(verified.read(), original)

@@ -52,6 +52,57 @@ class RegisterReadinessTests(unittest.TestCase):
             self.assertEqual(readiness.check_one(morning.root, morning.data),
                              {"status": "blocked", "reason": "register_busy"})
 
+    def test_rollout_checks_package_in_order_and_stops_without_installing(self):
+        def new_register(version):
+            demo = test_register_update.RegisterReleaseTests()
+            demo.setUp()
+            self.addCleanup(demo.doCleanups)
+            for path in (demo.root, demo.data):
+                path.chmod(0o700)
+            exe = updater.binary(demo.publish, updater.common.rid())
+            exe.write_bytes(b"#!/bin/sh\nprintf '%s\\n' '" + updater.CAPABILITY + b"'\n")
+            exe.chmod(0o700)
+            updater.enroll(demo.root, demo.data, demo.publish, version)
+            return demo
+
+        first, incompatible, last = (new_register(version) for version in ("0.1.0", "0.0.9", "0.1.0"))
+        path = self.directory / "next.zip"
+        digest = updater.pack(first.publish, path, "0.1.1", "0.1.0")["sha256"]
+        demos = (first, incompatible, last)
+        tracked = tuple(file for demo in demos for file in
+                        (demo.root / "active.json", demo.fiscal, demo.stock))
+        snapshots = [file.read_bytes() for file in tracked]
+        directories = [folder for demo in demos for folder in (demo.root / "releases", demo.data)]
+        layouts = [{file.name for file in folder.iterdir()} for folder in directories]
+        registers = [(name, demo.root, demo.data) for name, demo in zip(("first", "stop", "last"), demos)]
+        package = readiness.validate_package(path, digest, registers)
+        with patch.object(readiness, "check_one", wraps=readiness.check_one) as check:
+            started = readiness.rollout_plan(registers, package, digest)
+        self.assertEqual([attempt.args[0] for attempt in check.call_args_list], [first.root, incompatible.root])
+        self.assertEqual(started["stopped_at"], "stop")
+        self.assertEqual(started["registers"], [
+            {"name": "first", "status": "candidate_checked", "version": "0.1.0",
+             "candidate_version": "0.1.1", "storage": "plain"},
+            {"name": "stop", "status": "blocked", "reason": "package_predecessor"},
+            {"name": "last", "status": "not_checked_after_stop"},
+        ])
+        self.assertTrue(started["recheck_before_install"])
+        self.assertIsNone(readiness.rollout_plan(registers[::2], package, digest)["stopped_at"])
+        self.assertEqual(readiness.rollout_plan(registers, package, "0" * 64)["stopped_at"], "first")
+        self.assertEqual([file.read_bytes() for file in tracked], snapshots)
+        self.assertEqual([{file.name for file in folder.iterdir()} for folder in directories], layouts)
+
+    def test_rejects_package_with_symlink_or_inside_enrollment(self):
+        private = self.directory / "private"
+        private.mkdir(mode=0o700)
+        package = private / "inside.zip"
+        package.touch()
+        linked = self.directory / "link.zip"
+        linked.symlink_to(package)
+        for path in [linked, package, private]:
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "regular package"):
+                readiness.validate_package(path, "a" * 64, [("lab", private, private / "data")])
+
     def test_rejects_repeated_and_nested_paths(self):
         a, b = [self.directory / part for part in ("a", "b")]
         for path in (a, b):
