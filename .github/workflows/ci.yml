@@ -186,6 +186,10 @@ jobs:
             cat journal.log
             exit 1
           fi
+          if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- stock-expiry http://127.0.0.1:5080; then
+            cat journal.log
+            exit 1
+          fi
           if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- access http://127.0.0.1:5080; then
             cat journal.log
             exit 1

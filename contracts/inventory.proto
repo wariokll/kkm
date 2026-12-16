@@ -46,6 +46,7 @@ service Stock {
   rpc GetDocument(GetDocumentRequest) returns (InventoryDocument);
   rpc GetDocumentCounterparty(GetDocumentCounterpartyRequest) returns (GetDocumentCounterpartyReply);
   rpc GetBalance(GetBalanceRequest) returns (GetBalanceReply);
+  rpc GetStockExpiry(GetStockExpiryRequest) returns (StockExpiryReply);
   rpc ListWarehouses(ListWarehousesRequest) returns (ListWarehousesReply);
   rpc SyncStock(SyncStockRequest) returns (SyncStockReply);
   rpc SyncCatalog(SyncCatalogRequest) returns (SyncCatalogReply);
@@ -901,6 +902,36 @@ message InventoryCountResultLine {
 message DocumentReply {
   string document_id = 1;
   bool duplicate = 2;
+}
+
+// These are accounting lot scopes, not a list of packages authorized for sale.
+enum StockExpiryScope {
+  STOCK_EXPIRY_SCOPE_UNSPECIFIED = 0;
+  STOCK_EXPIRY_SCOPE_ALL_ACCOUNTED_LOTS = 1;
+  // Neither a GIS MT tracked lot nor an EGAIS receipt reference; SKU checks may still apply.
+  STOCK_EXPIRY_SCOPE_WITHOUT_PACKAGE_TRACE = 2;
+  STOCK_EXPIRY_SCOPE_MARKING_TRACKED_LOTS = 3;
+  STOCK_EXPIRY_SCOPE_EGAIS_REFERENCED_LOTS = 4;
+}
+
+message GetStockExpiryRequest {
+  string warehouse_id = 1;
+  string product_id = 2;
+  // Required yyyy-MM-dd. Classifies the current balance, never a backdated balance.
+  string operational_date = 3;
+  StockExpiryScope scope = 4;
+}
+
+message StockExpiryReply {
+  string operational_date = 1;
+  StockExpiryScope scope = 2;
+  // Date known from the accounting lot, expiration date >= operational_date (inclusive).
+  int64 dated_not_expired_quantity_milli = 3;
+  int64 expired_quantity_milli = 4;
+  int64 undated_quantity_milli = 5;
+  // Unallocated remainder omitted from the other buckets because an active EGAIS mark hold
+  // locks the source line. This is not a count of the reserved markings.
+  int64 egais_source_line_held_quantity_milli = 6;
 }
 
 message GetBalanceRequest {

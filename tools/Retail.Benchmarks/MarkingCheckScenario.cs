@@ -479,6 +479,12 @@ internal static partial class MarkingCheckScenario
         await checkout.FlushCashSalesAsync(cache, token);
         Require(await Balance() == 3000 && cache.FindFiscalConfirmation(saved.Id) is null,
             "prepared receipt has reserved the packages without posting a stock movement");
+        var expiry = StockExpiryScenario.Request(warehouse, product,
+            date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+        Require((await stock.GetStockExpiryAsync(expiry, cancellationToken: token)) is
+            { UndatedQuantityMilli: 1000, EgaisSourceLineHeldQuantityMilli: 0 },
+            "expiry view excludes the two marked lot reservations without changing posted quantity");
+
 
         await ExpectError(async () => await stock.PostWriteOffAsync(new PostWriteOffRequest
         {
@@ -524,6 +530,8 @@ internal static partial class MarkingCheckScenario
         await checkout.FlushCashSalesAsync(cache, token);
         Require(await Balance() == 1000 && cache.ReadCashQueue(checkout.Origin, checkout.User.Id).Pending == 0,
             "one confirmed marked sale posts the original two package movements");
+        Require(StockExpiryScenario.Free(await stock.GetStockExpiryAsync(expiry, cancellationToken: token)) == 1000,
+            "posting removes the hold; the expiry view does not deduct it again");
         Require((await checkout.SubmitSaleAsync(final, token)).Duplicate && await Balance() == 1000,
             "exact fiscal posting replay is idempotent");
         var postedCancellation = cancellation.Clone();

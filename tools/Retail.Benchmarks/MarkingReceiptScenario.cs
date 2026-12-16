@@ -298,6 +298,12 @@ internal static class MarkingReceiptScenario
             var pending = await ExpectState(writeOff.Id, status => status.ExternalDocumentId.Length > 0);
             Require(pending.State == MarkingWriteOffState.Pending && (await StockBalance()).QuantityMilli == 3000,
                 "the selected batch is reserved while GIS MT processes the document");
+            var scope = StockExpiryScenario.Request(warehouse.Id, balance.ProductId, date, StockExpiryScope.MarkingTrackedLots);
+            Require(StockExpiryScenario.Free(await stock.GetStockExpiryAsync(scope, cancellationToken: token)) == 2000,
+                "expiry view includes two free tracked items and excludes the reserved selected batch");
+            scope.Scope = StockExpiryScope.WithoutPackageTrace;
+            Require(StockExpiryScenario.Free(await stock.GetStockExpiryAsync(scope, cancellationToken: token)) == 0,
+                "tracked lots are not projected as lots without package trace");
             fixture.BatchStatus = "CHECKED_OK";
             var posted = await ExpectState(writeOff.Id, status => status.State != MarkingWriteOffState.Pending);
             var replay = await clerk.SubmitWriteOffAsync(submission, cancellationToken: token);

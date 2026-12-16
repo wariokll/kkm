@@ -462,6 +462,10 @@ internal static class EgaisInboxScenario
                     Require(awaiting.TransportId.Length != 0 && await MarkStatus() == EgaisMarkStatus.Reserved
                         && (await Balance(bottle.Id, destination.Id)).QuantityMilli == 1000 && fixture.WriteOffPosts == 1,
                         "a sent act holds the mark and does not change stock before the final ticket");
+                    var egaisExpiry = StockExpiryScenario.Request(destination.Id, bottle.Id, Date, StockExpiryScope.EgaisReferencedLots);
+                    var heldExpiry = await stock.GetStockExpiryAsync(egaisExpiry, cancellationToken: token);
+                    Require(StockExpiryScenario.Free(heldExpiry) == 0 && heldExpiry.EgaisSourceLineHeldQuantityMilli == 0,
+                        "EGAIS write-off lot claim is subtracted; it is not an EGAIS source-line sale hold");
                     var changed = draft.Clone();
                     changed.Note = "Changed parameters";
                     await ExpectErrorAsync(SubmitWriteOff(changed), StatusCode.AlreadyExists);
@@ -482,6 +486,8 @@ internal static class EgaisInboxScenario
                     fixture.IssueWriteOffTicket(Guid.Parse(draft.Id), final: true, accepted: false);
                     Require(await RefreshWriteOffTickets() == 1 && (await GetWriteOff(draft)).Status == EgaisWriteOffStatus.Rejected
                         && await MarkStatus() == EgaisMarkStatus.Available, "a definitive rejection releases the marked stock");
+                    Require(StockExpiryScenario.Free(await stock.GetStockExpiryAsync(egaisExpiry, cancellationToken: token)) == 1000,
+                        "expiry view sees the released EGAIS write-off lot");
 
                     var mixed = draft.Clone();
                     mixed.Id = NewId();
@@ -714,7 +720,16 @@ internal static class EgaisInboxScenario
                     DocumentId = NewId(), FromWarehouseId = warehouse, ToWarehouseId = destination,
                     Lines = { new StockMovementLine { ProductId = product, QuantityMilli = 1000 } }
                 }, cancellationToken: token).ResponseAsync, StatusCode.FailedPrecondition);
+                var saleExpiry = StockExpiryScenario.Request(warehouse, product, Date, StockExpiryScope.EgaisReferencedLots);
+                var heldExpiry = await stock.GetStockExpiryAsync(saleExpiry, cancellationToken: token);
+                Require(heldExpiry.EgaisSourceLineHeldQuantityMilli >= 1000,
+                    "an active EGAIS mark lease excludes its locked source line from the expiry buckets");
                 await winner.ReleaseEgaisSaleAsync(reserved, winningAttempt, token);
+                var releasedExpiry = await stock.GetStockExpiryAsync(saleExpiry, cancellationToken: token);
+                Require(releasedExpiry.EgaisSourceLineHeldQuantityMilli == 0
+                    && StockExpiryScenario.Free(releasedExpiry) - StockExpiryScenario.Free(heldExpiry)
+                        == heldExpiry.EgaisSourceLineHeldQuantityMilli,
+                    "the same EGAIS source line returns to the expiry buckets after release");
                 await ExpectErrorAsync(winner.ReserveEgaisSaleAsync(reserved, winningAttempt, token), StatusCode.FailedPrecondition);
                 var nextAttempt = Guid.CreateVersion7();
                 var next = await winner.ReserveEgaisSaleAsync(reserved, nextAttempt, token);

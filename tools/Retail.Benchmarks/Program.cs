@@ -35,6 +35,12 @@ if (args is ["inventory", var inventoryEndpoint] && Uri.TryCreate(inventoryEndpo
     return 0;
 }
 
+if (args is ["stock-expiry", var expiryEndpoint] && Uri.TryCreate(expiryEndpoint, UriKind.Absolute, out var expiryAddress))
+{
+    await StockExpiryScenario.RunAsync(expiryAddress);
+    return 0;
+}
+
 if (args is ["access", var accessEndpoint] && Uri.TryCreate(accessEndpoint, UriKind.Absolute, out var accessAddress))
 {
     await AccessScenario.RunAsync(accessAddress);
@@ -223,6 +229,7 @@ Console.Error.WriteLine("""
       register-load <address> <data-directory>
       server <address> <write-count> <concurrency>
       inventory <address>
+      stock-expiry <address>
       reception <address>
       access <address>
       register-pin <address>

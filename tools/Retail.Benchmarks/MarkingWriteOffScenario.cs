@@ -104,6 +104,9 @@ internal static class MarkingWriteOffScenario
         await fixture.Created.Task.WaitAsync(token);
         Require((await Status(first.Id)).State == MarkingWriteOffState.Pending && (await Balance()).QuantityMilli == 2000,
             "acceptance of the creation request does not yet spend the lot");
+        var expiryView = StockExpiryScenario.Request(warehouse.Id, product.Id, date);
+        Require(StockExpiryScenario.Free(await stock.GetStockExpiryAsync(expiryView, cancellationToken: token)) == 1000,
+            "expiry view subtracts GIS MT write-off hold from otherwise unchanged stock");
         await ExpectError(async () => await observer.GetWriteOffAsync(new GetMarkingWriteOffRequest { Id = first.Id }, cancellationToken: token),
             StatusCode.PermissionDenied);
         await ExpectError(async () => await stock.PostWriteOffAsync(new PostWriteOffRequest
@@ -131,6 +134,8 @@ internal static class MarkingWriteOffScenario
         await clerk.SubmitWriteOffAsync(await Signed(rejected), cancellationToken: token);
         var refused = await Wait(rejected.Id, MarkingWriteOffState.Rejected);
         Require((await Balance()).QuantityMilli == 1000, "GIS MT refusal keeps stock intact");
+        Require(StockExpiryScenario.Free(await stock.GetStockExpiryAsync(expiryView, cancellationToken: token)) == 1000,
+            "rejected write-off releases the expiry view quantity");
 
         // The rejected code can be reserved again. The fixture drops the response to the next POST.
         fixture.DropCreationReply = true;
