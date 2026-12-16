@@ -118,6 +118,12 @@ if (args is ["cash-sales", var cashEndpoint] && Uri.TryCreate(cashEndpoint, UriK
     return 0;
 }
 
+if (args is ["card-crash", var crashEndpoint] && Uri.TryCreate(crashEndpoint, UriKind.Absolute, out var crashAddress))
+{
+    await CardCrashScenario.RunAsync(crashAddress);
+    return 0;
+}
+
 if (args is ["integration-exchange", var integrationEndpoint]
     && Uri.TryCreate(integrationEndpoint, UriKind.Absolute, out var integrationAddress))
 {
@@ -163,6 +169,15 @@ if (args is [var egaisMode, var egaisEndpoint, var utmPort] && egaisMode is ("eg
         await EgaisInboxScenario.RunAsync(egaisAddress, port);
     }
     return 0;
+}
+
+if (args is ["card-crash-fixture", var childEndpoint, var childDirectory, var childReceipt, var childAuthor, var childBoundary]
+    && Uri.TryCreate(childEndpoint, UriKind.Absolute, out var childAddress)
+    && Guid.TryParseExact(childReceipt, "D", out var childReceiptId)
+    && childBoundary is "before-debit" or "after-debit" or "after-fiscal")
+{
+    await CardCrashScenario.RunChildAsync(childAddress, childDirectory, childReceiptId, childAuthor, childBoundary);
+    return 3;
 }
 
 if (args is ["fiscal-crash-fixture", var cashFile, var deviceFile, var receipt] && Guid.TryParseExact(receipt, "D", out var receiptId))
@@ -212,6 +227,7 @@ Console.Error.WriteLine("""
       register-sales <address>
       basket <address>
       cash-sales <address>
+      card-crash <address>
       integration-exchange <address>
       marking-check <address> <local-piot-emulator-port>
       marking-write-off <address> <local-gis-mt-emulator-port>

@@ -251,7 +251,7 @@ public sealed partial class StockCache
             basket.TotalKopecks, basket.VatKopecks, received, card ? 0 : received - (basket.TotalKopecks - bonus), fiscal.ShiftId,
             BonusCard: basket.BonusCard, BonusReservationId: bonus > 0 ? Guid.CreateVersion7() : null,
             TerminalOperationId: card ? Guid.CreateVersion7() : null,
-            EgaisSale: new CashEgaisSale(Guid.CreateVersion7(), fiscal), AgeVerification: ageCheck);
+            EgaisSale: new CashEgaisSale(Guid.CreateVersion7(), fiscal), AgeVerification: ageCheck, IncludeAgeEvidenceInSync: ageCheck is not null);
         using var start = CashSaleCommand(connection, transaction, """
             INSERT INTO pending_egais_sale(singleton, receipt_id, shift_id, connection, held_revision, receipt)
             SELECT 1, $id, $shift, $utm, $revision, $receipt

@@ -98,7 +98,7 @@ internal sealed partial class OfficeClient : IAsyncDisposable
         {
             var page = await Reception.ListReceiptsAsync(request, Call);
             rows.AddRange(page.Receipts.Where(r => r.WarehouseId == warehouse));
-            if (!page.HasMore) return rows.OrderBy(r => r.Status == "posted").ToArray();
+            if (!page.HasMore) return rows.ToArray();
             if (page.NextPosition <= request.AfterPosition) throw new FormatException("Не удалось обновить журнал приёмки.");
             request.AfterPosition = page.NextPosition;
         }

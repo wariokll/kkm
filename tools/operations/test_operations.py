@@ -123,7 +123,8 @@ class OperationsTests(unittest.TestCase):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             sock.listen(1)
-            probe = sp.run([*cmd, "health", name, str(self.root), "--port", str(sock.getsockname()[1])],
+            probe = sp.run([*cmd, "health", name, str(self.root), "--port", str(sock.getsockname()[1]),
+                            "--min-free-mib", "0"],
                            capture_output=True)
             self.assertEqual(probe.returncode, 2)
             self.assertEqual(json.loads(probe.stdout)["alerts"], ["gis_review"])

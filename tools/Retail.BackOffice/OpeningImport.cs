@@ -8,7 +8,7 @@ namespace Retail.BackOffice;
 
 internal sealed class OpeningImport(Stock.StockClient stock, OpeningPackage package, CancellationToken token)
 {
-    internal static async Task<int> ExecuteAsync(Uri endpoint, OpeningPackage package, string mode, CancellationToken token)
+    internal static async Task<int> ExecuteAsync(Uri endpoint, OpeningPackage package, string mode, CancellationToken token, string? output = null)
     {
         if (endpoint.Scheme != "https" && !(endpoint.Scheme == "http" && endpoint.IsLoopback)
             || endpoint.UserInfo != "" || endpoint.Query != "" || endpoint.Fragment != "")
@@ -24,7 +24,7 @@ internal sealed class OpeningImport(Stock.StockClient stock, OpeningPackage pack
         try
         {
             var worker = new OpeningImport(new Stock.StockClient(invoker), package, token);
-            return await worker.RunAsync(mode);
+            return await worker.RunAsync(mode, output);
         }
         finally
         {
@@ -36,11 +36,15 @@ internal sealed class OpeningImport(Stock.StockClient stock, OpeningPackage pack
         }
     }
 
-    private async Task<int> RunAsync(string mode)
+    private async Task<int> RunAsync(string mode, string? output)
     {
         var warehouse = package.Warehouse.ToString();
         var warehouses = await stock.ListWarehousesAsync(new(), cancellationToken: token);
         if (!warehouses.Warehouses.Any(w => w.Id == warehouse)) throw new InvalidDataException("Склад не найден.");
+        var audit = new OpeningAudit(new GrpcOpeningStock(stock, token), package);
+        if (mode == "reconcile") return await audit.ReconcileAsync(output!);
+        if (mode is "rollback-plan" or "rollback") return await audit.RollbackAsync(mode == "rollback");
+
         var created = 0;
         var duplicates = 0;
         var issues = 0;
@@ -71,16 +75,17 @@ internal sealed class OpeningImport(Stock.StockClient stock, OpeningPackage pack
                     }, cancellationToken: token);
                 }
                 var existing = await stock.GetProductAsync(new() { ProductId = id }, cancellationToken: token);
-                var profile = new ProductProfile
+                var profile = ProfileFor(package, first);
+                if (!MatchesCard(package, first, existing, allowUnconfigured: mode == "import"))
                 {
-                    UnitId = package.Key("unit", first.Unit),
-                    QuantityKind = first.Unit == "шт" ? ProductQuantityKind.Piece : ProductQuantityKind.Weighted
-                };
-                if (existing.EgaisAlcohol || existing.RequiresEgaisMark || existing.MarkingGroupId != 0 ||
-                    existing.Profile != null && !existing.Profile.Equals(profile) ||
-                    existing.Name != first.Name || existing.PrimaryBarcode != first.Barcode ||
-                    existing.SourceId != first.Product || existing.SourceSystem != package.Source)
+                    if (mode == "verify")
+                    {
+                        Console.Error.WriteLine($"Артикул {first.Product}: карточка отличается.");
+                        issues++;
+                        continue;
+                    }
                     throw new InvalidDataException($"Артикул {first.Product}: карточка отличается, перезапись запрещена.");
+                }
                 if (existing.Profile == null)
                 {
                     if (mode != "import") throw new InvalidDataException($"Артикул {first.Product}: нет единицы учёта.");
@@ -121,6 +126,18 @@ internal sealed class OpeningImport(Stock.StockClient stock, OpeningPackage pack
         Console.WriteLine($"Склад {warehouse}: артикулов {groups.Length}, новых партий {created}, повторов {duplicates}, расхождений {issues}.");
         return issues == 0 ? 0 : 3;
     }
+
+    private static ProductProfile ProfileFor(OpeningPackage package, OpeningLot lot) => new()
+    {
+        UnitId = package.Key("unit", lot.Unit),
+        QuantityKind = lot.Unit == "шт" ? ProductQuantityKind.Piece : ProductQuantityKind.Weighted
+    };
+
+    internal static bool MatchesCard(OpeningPackage package, OpeningLot lot, ProductDetails card, bool allowUnconfigured) =>
+        !card.EgaisAlcohol && !card.RequiresEgaisMark && card.MarkingGroupId == 0
+        && (card.Profile is null ? allowUnconfigured : card.Profile.Equals(ProfileFor(package, lot)))
+        && card.Name == lot.Name && card.PrimaryBarcode == lot.Barcode
+        && card.SourceId == lot.Product && card.SourceSystem == package.Source;
 
     internal static IEnumerable<string> Reconcile(OpeningPackage package, IEnumerable<OpeningLot> group, GetBalanceReply actual)
     {

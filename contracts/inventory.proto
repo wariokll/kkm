@@ -602,6 +602,21 @@ message SubmitRegisterSaleRequest {
   RegisterCardPayment card_payment = 9;
   RegisterEgaisFiscalConfirmation egais_confirmation = 10;
   RegisterMarkedFiscalConfirmation marking_confirmation = 11;
+  // Optional for legacy signed receipts. Only successful checks are attached.
+  RegisterAgeEvidence age_evidence = 12;
+}
+
+enum RegisterAgeMethod {
+  REGISTER_AGE_METHOD_UNSPECIFIED = 0;
+  REGISTER_AGE_METHOD_DOCUMENT = 1;
+  REGISTER_AGE_METHOD_MAX = 2;
+  REGISTER_AGE_METHOD_MAX_EMULATOR = 3;
+}
+
+message RegisterAgeEvidence {
+  string attempt_id = 1;
+  int64 checked_at_unix_ms = 2;
+  RegisterAgeMethod method = 3;
 }
 
 message PrepareMarkedSaleRequest {

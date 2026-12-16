@@ -177,11 +177,21 @@ internal sealed partial class StockService(PostgresInventory inventory, IRegiste
             RequiredId(marking.FiscalDeviceId, "marking_confirmation.fiscal_device_id");
             RequiredId(marking.FiscalShiftId, "marking_confirmation.fiscal_shift_id");
         }
+        if (request.AgeEvidence is { } age)
+        {
+            RequiredId(age.AttemptId, "age_evidence.attempt_id");
+            // Do not compare to the server clock: valid receipts may be replayed after an outage.
+            if (age.CheckedAtUnixMs is <= 0 or > 253402300799999
+                || age.Method is not (RegisterAgeMethod.Document or RegisterAgeMethod.Max or RegisterAgeMethod.MaxEmulator))
+            {
+                throw Invalid("Invalid register age evidence.");
+            }
+        }
         var payload = request.ToByteArray();
         var checksum = ReceiptChecksum(context, payload);
         var actor = await ReceiptActorAsync(context, register, isReturn: false, payload);
         var result = await inventory.SubmitRegisterSaleAsync(actor, id, register, warehouse, customer, epoch,
-            lines, request.Pricing, request.BonusCard, request.CardPayment, egais, request.MarkingConfirmation, payload,
+            lines, request.Pricing, request.BonusCard, request.CardPayment, egais, request.MarkingConfirmation, request.AgeEvidence, payload,
             context.CancellationToken);
         return AcknowledgeReceipt(result, checksum);
     }

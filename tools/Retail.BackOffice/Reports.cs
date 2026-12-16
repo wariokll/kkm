@@ -30,6 +30,11 @@ internal static class Reports
             "Сумма, ₽", "Карта, ₽", "Бонусы, ₽", "Наличные, ₽", "НДС, ₽"]);
         var profit = new Sheet("Прибыль", ["Точка", "ID точки", "Склад", "ID склада", "Кассир", "Товар", "ID товара", "Ед.", "Продано нетто",
             "Сумма после бонусов, ₽", "Себестоимость, ₽", "Разница, ₽", "Строк без цены"]);
+        var byStore = new Sheet("По точкам", ["Точка", "ID точки", "Сумма после бонусов, ₽", "Себестоимость, ₽",
+            "Разница, ₽", "Строк без цены"]);
+        var byProduct = new Sheet("По товарам", ["Товар", "ID товара", "Ед.", "Продано нетто", "Сумма после бонусов, ₽",
+            "Себестоимость, ₽", "Разница, ₽", "Строк без цены"]);
+        var byCashier = new Sheet("По кассирам", ["Кассир", "Сумма после бонусов, ₽", "Себестоимость, ₽", "Разница, ₽", "Строк без цены"]);
         var gaps = new Sheet("Сверка", ["Документ", "Проблема"]);
         var parameters = new Sheet("Период", ["С (UTC)", "По включительно (UTC)", "Примечание"]);
         parameters.Add(from, through, "Управленческие данные. Пробелы в суммах см. на листе «Сверка».");
@@ -97,7 +102,7 @@ internal static class Reports
                 r.IsDBNull(8) ? null : r.GetFieldValue<DateOnly>(8).DayNumber - through.DayNumber,r[9],r[10]));
 
         var lines = new List<ProfitLine>();
-        var seen = new HashSet<Guid>();
+        var receiptNet = new Dictionary<Guid, decimal?>();
         await Query("""
             WITH flow AS (
               SELECT d.id,w.id AS wh,p.id AS product,-sum(m.quantity_milli)/1000 AS qty,
@@ -141,7 +146,7 @@ internal static class Reports
                 var sign = (returned ? -1 : 1) * (r.IsDBNull(2) ? 1 : -1);
                 var sale = SubmitRegisterSaleRequest.Parser.ParseFrom(r.GetFieldValue<byte[]>(returned ? 16 : 15));
                 var refund = returned ? SubmitRegisterReturnRequest.Parser.ParseFrom(r.GetFieldValue<byte[]>(15)) : null;
-                if (seen.Add(id))
+                if (!receiptNet.ContainsKey(id))
                 {
                     decimal? gross = refund != null ? refund.HasTotalKopecks ? refund.TotalKopecks : null :
                         sale.Pricing?.Lines.Sum(l => (decimal)l.TotalKopecks);
@@ -149,54 +154,119 @@ internal static class Reports
                         sale.Pricing?.Lines.Sum(l => (decimal)l.VatKopecks);
                     var card = returned ? refund!.CardRefund?.AmountKopecks ?? 0 : sale.CardPayment?.AmountKopecks ?? 0;
                     var bonus = returned ? refund!.BonusPaymentKopecks : sale.BonusCard?.PaymentKopecks ?? 0;
+                    var net = (gross - bonus) / 100m;
+                    receiptNet.Add(id, gross >= (decimal)card + bonus ? sign * net : null);
                     checks.Add(id,r[1],r[3],r[2],r[13],r[14],sign*gross/100m,sign*card/100m,sign*bonus/100m,
                         sign*(gross-card-bonus)/100m,sign*vat/100m);
                     if (gross == null) gaps.Add(id,"В кассовом документе нет итоговой суммы.");
+                    else if (net is null || gross < (decimal)card + bonus)
+                        gaps.Add(id,"Оплата по частям не совпадает с итогом кассового документа.");
                 }
                 revenue = sign * NetLine(sale, refund, r.GetGuid(7), returned ? r.GetInt64(17) : 0)/100m;
             }
             if (revenue is null) gaps.Add(id,$"Нет суммы для товара {r[7]}; прибыль по группе не рассчитана.");
-            lines.Add(new(key, r.GetDecimal(9), r.GetDecimal(10), revenue));
+            lines.Add(new(id, key, r.GetDecimal(9), r.GetDecimal(10), revenue));
         });
         await tx.CommitAsync(token);
-        foreach (var group in lines.GroupBy(line => line.Key))
+        var invalid = new HashSet<Guid>();
+        foreach (var group in lines.Where(line => receiptNet.ContainsKey(line.Document)).GroupBy(line => line.Document))
+        {
+            var expected = receiptNet[group.Key];
+            if (expected is not null && group.All(line => line.Revenue.HasValue) && group.Sum(line => line.Revenue) == expected)
+                continue;
+            invalid.Add(group.Key);
+            if (expected is not null && group.All(line => line.Revenue.HasValue))
+                gaps.Add(group.Key, "Сумма товарных строк после бонусов не совпала с итогом чека; прибыль не рассчитана.");
+        }
+        var approved = lines.Select(line => invalid.Contains(line.Document) ? line with { Revenue = null } : line).ToArray();
+        foreach (var group in approved.GroupBy(line => line.Key))
         {
             var k = group.Key;
-            var missing = group.Count(l => !l.Revenue.HasValue);
-            decimal? revenue = missing == 0 ? group.Sum(l => l.Revenue) : null;
-            var cost = group.Sum(l => l.Cost);
+            var (quantity,revenue,cost,missing) = Aggregate(group);
             profit.Add(k.Store,k.StoreId,k.Warehouse,k.WarehouseId,k.Cashier,k.Product,k.ProductId,k.Unit,
-                group.Sum(l => l.Quantity),revenue,cost,revenue-cost,missing);
+                quantity,revenue,cost,revenue-cost,missing);
         }
-        Export.Write(output, [parameters,profit,checks,turnover,expiry,losses,documents,edo,gaps]);
+        foreach (var group in approved.GroupBy(line => (line.Key.Store,line.Key.StoreId)))
+        {
+            var (_,revenue,cost,missing) = Aggregate(group);
+            byStore.Add(group.Key.Store,group.Key.StoreId,revenue,cost,revenue-cost,missing);
+        }
+        foreach (var group in approved.GroupBy(line => (line.Key.Product,line.Key.ProductId,line.Key.Unit)))
+        {
+            var (quantity,revenue,cost,missing) = Aggregate(group);
+            byProduct.Add(group.Key.Product,group.Key.ProductId,group.Key.Unit,quantity,revenue,cost,revenue-cost,missing);
+        }
+        foreach (var group in approved.GroupBy(line => line.Key.Cashier))
+        {
+            var (_,revenue,cost,missing) = Aggregate(group);
+            byCashier.Add(group.Key,revenue,cost,revenue-cost,missing);
+        }
+        Export.Write(output, [parameters,profit,byStore,byProduct,byCashier,checks,turnover,expiry,losses,documents,edo,gaps]);
         Console.WriteLine($"Документов: {documents.Rows.Count}. Требуют сверки: {gaps.Rows.Count} строк.");
         return gaps.Rows.Count == 0 ? 0 : 3;
     }
 
     private record ProfitKey(object Store, object StoreId, object Warehouse, object WarehouseId, object Cashier,
         object Product, object ProductId, object Unit);
-    private record ProfitLine(ProfitKey Key, decimal Quantity, decimal Cost, decimal? Revenue);
+    private record ProfitLine(Guid Document, ProfitKey Key, decimal Quantity, decimal Cost, decimal? Revenue);
+
+    private static (decimal Quantity, decimal? Revenue, decimal Cost, int Missing) Aggregate(IEnumerable<ProfitLine> lines)
+    {
+        decimal quantity = 0, revenue = 0, cost = 0;
+        var missing = 0;
+        foreach (var line in lines)
+        {
+            quantity += line.Quantity;
+            cost += line.Cost;
+            if (line.Revenue is { } amount) revenue += amount;
+            else missing++;
+        }
+        return (quantity,missing == 0 ? revenue : null,cost,missing);
+    }
 
     internal static decimal? NetLine(SubmitRegisterSaleRequest sale, SubmitRegisterReturnRequest? refund,
         Guid product, long previous)
     {
+        // A one-item return can be accounted from its own captured total, even for an old sale without prices.
+        if (refund is { Lines.Count: 1, HasTotalKopecks: true } && Guid.Parse(refund.Lines[0].ProductId) == product)
+            return refund.TotalKopecks - (decimal)refund.BonusPaymentKopecks;
         var price = sale.Pricing?.Lines.SingleOrDefault(l => Guid.Parse(l.ProductId) == product);
         if (price == null) return null;
-        if (refund == null) return price.TotalKopecks - (decimal)price.BonusPaymentKopecks;
-        if (refund.Lines.Count == 1 && refund.HasTotalKopecks)
-            return refund.TotalKopecks - (decimal)refund.BonusPaymentKopecks;
+        var bonus = LineBonus(sale, price);
+        if (bonus is null) return null;
+        if (refund == null) return price.TotalKopecks - (decimal)bonus.Value;
         var marks = sale.MarkingConfirmation?.Marks.Where(m => Guid.Parse(m.Scan.ProductId) == product)
             .Select(m => m.Scan.DataMatrix).ToArray();
         if (marks is { Length: > 0 })
             return MarkedReturnedAmounts(price.TotalKopecks, 0, 0, marks, refund.MarkingCodes.Select(c => c.DataMatrix).ToHashSet()).Total;
         var bottles = sale.EgaisConfirmation?.Marks.Where(m => Guid.Parse(m.ProductId) == product).Select(m => m.Code).ToArray();
         if (bottles is { Length: > 0 })
-            return EgaisReturnedAmounts(price.TotalKopecks, 0, 0, bottles, refund.EgaisConfirmation!.Marks.Select(m => m.Code).ToHashSet()).Total;
+            return refund.EgaisConfirmation is { } egais
+                ? EgaisReturnedAmounts(price.TotalKopecks, 0, 0, bottles, egais.Marks.Select(m => m.Code).ToHashSet()).Total
+                : null;
         var quantity = sale.Lines.Single(l => Guid.Parse(l.ProductId) == product).QuantityMilli;
         var current = refund.Lines.Single(l => Guid.Parse(l.ProductId) == product).QuantityMilli;
+        if (quantity <= 0 || current <= 0 || previous < 0 || previous > quantity - current)
+            return null;
         var before = Portion(price.TotalKopecks, previous, quantity);
         var after = Portion(price.TotalKopecks, previous + current, quantity);
-        return (decimal)after - before - Portion(price.BonusPaymentKopecks, after, price.TotalKopecks)
-            + Portion(price.BonusPaymentKopecks, before, price.TotalKopecks);
+        return (decimal)after - before - Portion(bonus.Value, after, price.TotalKopecks)
+            + Portion(bonus.Value, before, price.TotalKopecks);
+    }
+
+    private static long? LineBonus(SubmitRegisterSaleRequest sale, RegisterSaleLinePricing price)
+    {
+        var lines = sale.Pricing!.Lines;
+        var captured = lines.Sum(line => (decimal)line.BonusPaymentKopecks);
+        var paid = sale.BonusCard?.PaymentKopecks ?? 0;
+        if (sale.BonusCard is null || paid == captured) return price.BonusPaymentKopecks;
+        if (captured != 0 || paid < 0 || sale.EgaisConfirmation is not null
+            || lines.Any(line => line.TotalKopecks < 0)) return null;
+        // The shipped register originally sent ordinary bonuses at document level only.
+        // Match its deterministic rounding in receipt order, not a division per product.
+        var total = lines.Sum(line => (decimal)line.TotalKopecks);
+        if (total <= 0 || total > long.MaxValue || paid > total) return null;
+        var before = lines.TakeWhile(line => !ReferenceEquals(line,price)).Sum(line => line.TotalKopecks);
+        return AllocateBonus(paid, before, price.TotalKopecks, (long)total);
     }
 }

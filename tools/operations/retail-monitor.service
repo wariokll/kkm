@@ -1,0 +1,23 @@
+[Unit]
+Description=Local Retail queue, disk and service monitor
+After=network-online.target postgresql.service
+Wants=network-online.target
+ConditionPathExists=/etc/retail/monitor.env
+ConditionPathExists=/etc/retail/monitor.pgpass
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=retail-monitor
+WorkingDirectory=/var/lib/retail-monitor
+EnvironmentFile=/etc/retail/monitor.env
+LoadCredential=pgpass:/etc/retail/monitor.pgpass
+Environment=PGPASSFILE=%d/pgpass
+ExecStart=/usr/bin/python3 -B /opt/retail/tools/retail_watch.py ${RETAIL_MONITOR_DATABASE} ${RETAIL_MONITOR_VOLUME} --state /var/lib/retail-monitor/state.json --prometheus /var/lib/retail-monitor/retail.prom --port ${RETAIL_MONITOR_PORT}
+SuccessExitStatus=2
+TimeoutStartSec=150
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

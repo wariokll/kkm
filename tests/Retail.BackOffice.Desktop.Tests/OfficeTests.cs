@@ -6,6 +6,8 @@ using Retail.Inventory.V1;
 using Retail.Reception.V1;
 using Xunit;
 
+[assembly: AvaloniaTestApplication(typeof(Retail.BackOffice.Desktop.Tests.OfficeTests))]
+
 namespace Retail.BackOffice.Desktop.Tests;
 
 public class OfficeTests
@@ -101,6 +103,41 @@ public class OfficeTests
     }
 
     [Fact]
+    public void ReceptionQueueIncludesOnlyLivePendingDocumentsAndReadsSummaryStates()
+    {
+        ReceptionRecord[] records =
+        [
+            new() { Id = "ordinary", Status = "pending", Position = 2, EdoStatus = "unsigned_import" },
+            new() { Id = "test", Status = "pending", Position = 8, Simulation = true, EgaisStatus = "simulated" },
+            new() { Id = "posted", Status = "posted", Position = 6 },
+            new() { Id = "reversed", Status = "reversed", Position = 7 },
+            new() { Id = "special", Status = "pending", Position = 4, EgaisStatus = "manual_review_required",
+                MarkingStatus = "manual_review_required", MercuryStatus = "manual_review_required" },
+            new() { Id = "unknown", Status = "future_state", Position = 5 }
+        ];
+        var queue = ReceptionQueue.Select(records, actionOnly: true);
+        Assert.Equal(["special", "ordinary"], queue.Select(row => row.Record.Id));
+        Assert.Equal(ReceptionTask.Specialized, queue[0].Action.Category);
+        Assert.Equal("ЕГАИС, Честный знак, Меркурий", queue[0].Action.Systems);
+        Assert.Equal(ReceptionTask.Ordinary, queue[1].Action.Category);
+        Assert.Equal(["special", "ordinary", "test", "reversed", "posted", "unknown"],
+            ReceptionQueue.Select(records, actionOnly: false).Select(row => row.Record.Id));
+    }
+
+    [Fact]
+    public void ReceptionQueueDescribesOnlyAvailableNextSteps()
+    {
+        var record = new ReceptionRecord { Status = "pending", Lines = { new InvoiceLine { SupplierSku = "sku" } } };
+        var task = ReceptionQueue.ActionFor(record);
+        Assert.Contains("сопоставьте", task.Detail(record, clerk: true));
+        Assert.Contains("просмотр", task.Detail(record, clerk: false));
+        record.ProductIds.Add("sku", "product");
+        Assert.Contains("сверьте", task.Detail(record, clerk: true));
+        record.MarkingStatus = "manual_review_required";
+        Assert.Contains("Обычная приёмка недоступна", ReceptionQueue.ActionFor(record).Detail(record, clerk: true));
+    }
+
+    [Fact]
     public void PriceTagUsesRegisterRoundingDiscountVatAndSafeText()
     {
         var page = OfficeWindow.LabelPage(new StockItem { Name = "<b>сыр</b>" }, new GetProductPriceReply
@@ -129,7 +166,7 @@ public class OfficeTests
     [Fact]
     public async Task DesktopStartsOnLoginAndRejectsPlainHttpWithoutNetwork()
     {
-        using var session = HeadlessUnitTestSession.StartNew(typeof(OfficeTests));
+        var session = HeadlessUnitTestSession.GetOrStartForAssembly(typeof(OfficeTests).Assembly);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await session.Dispatch(() =>
         {

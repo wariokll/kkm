@@ -16,11 +16,12 @@ $artifactRoot = Join-Path $repository 'artifacts'
 $stageName = if ($Preview) { "stage-$Stage-preview" } else { "stage-$Stage" }
 $stageDirectory = Join-Path $artifactRoot "$stageName/win-x64"
 $buildDirectory = Join-Path $artifactRoot ('.publish-' + [Guid]::NewGuid().ToString('N'))
+$applications = @('Retail.Register.Desktop', 'Retail.Server', 'Retail.BackOffice.Desktop')
 
 New-Item -ItemType Directory -Path $buildDirectory -Force | Out-Null
 Push-Location -LiteralPath $repository
 try {
-    foreach ($application in @('Retail.Register.Desktop', 'Retail.Server')) {
+    foreach ($application in $applications) {
         $project = "src/$application/$application.csproj"
         $output = Join-Path $buildDirectory $application
         & $dotnet publish $project -c Release -r win-x64 --self-contained true -o $output `
@@ -35,7 +36,7 @@ try {
     }
 
     New-Item -ItemType Directory -Path $stageDirectory -Force | Out-Null
-    foreach ($application in @('Retail.Register.Desktop', 'Retail.Server')) {
+    foreach ($application in $applications) {
         $file = "$application.exe"
         Copy-Item -LiteralPath (Join-Path $buildDirectory "$application/$file") `
             -Destination (Join-Path $stageDirectory $file) -Force

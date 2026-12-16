@@ -23,7 +23,8 @@ public sealed record CashReceipt(Guid Id, Guid RegisterId, string Origin, string
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? EgaisTerminalOperationId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CashMarkingAuthorization? Marking = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgeCheck? AgeVerification = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IncludeCashPricing = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IncludeCashPricing = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IncludeAgeEvidenceInSync = false)
 {
     [JsonIgnore]
     public long BonusPaymentKopecks => Lines.Sum(line => line.BonusPaymentKopecks);
@@ -105,6 +106,27 @@ public sealed record CashReceipt(Guid Id, Guid RegisterId, string Origin, string
                 TotalKopecks = line.TotalKopecks, VatKopecks = line.VatKopecks, DiscountKopecks = line.DiscountKopecks,
                 BonusPaymentKopecks = EgaisSale is null ? 0 : line.BonusPaymentKopecks
             }));
+        }
+        if (IncludeAgeEvidenceInSync)
+        {
+            if (AgeVerification is not { Decision: AgeDecision.Adult } age || age.AttemptId == Guid.Empty
+                || age.ReceiptId != Id || !string.Equals(age.CashierId, CashierId, StringComparison.Ordinal)
+                || age.CheckedAt > CreatedAt)
+            {
+                throw new InvalidDataException("Age evidence does not belong to this approved sale.");
+            }
+            request.AgeEvidence = new RegisterAgeEvidence
+            {
+                AttemptId = age.AttemptId.ToString(),
+                CheckedAtUnixMs = age.CheckedAt.ToUnixTimeMilliseconds(),
+                Method = age.Method switch
+                {
+                    AgeMethod.Document => RegisterAgeMethod.Document,
+                    AgeMethod.Max => RegisterAgeMethod.Max,
+                    AgeMethod.MaxEmulator => RegisterAgeMethod.MaxEmulator,
+                    _ => throw new InvalidDataException("Unrecognized age check method.")
+                }
+            };
         }
         return request;
     }
@@ -296,7 +318,8 @@ public sealed partial class StockCache
             warehouseId, basket.PriceTypeId, cashier.Id, cashier.Login, existing?.CreatedAt ?? DateTimeOffset.UtcNow,
             lines, total, basket.VatKopecks, cashReceivedKopecks, cashReceivedKopecks - cashTotal, shiftId,
             BonusCard: basket.BonusCard, BonusReservationId: bonusReservation, AgeVerification: ageCheck,
-            IncludeCashPricing: existing?.IncludeCashPricing ?? true);
+            IncludeCashPricing: existing?.IncludeCashPricing ?? true,
+            IncludeAgeEvidenceInSync: existing?.IncludeAgeEvidenceInSync ?? (ageCheck is not null));
         var json = JsonSerializer.SerializeToUtf8Bytes(receipt);
 
         if (existing is not null)

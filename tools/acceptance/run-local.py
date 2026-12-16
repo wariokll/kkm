@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCENARIOS = (
     "server", "inventory", "access", "audit", "directory", "catalog", "commercial",
     "returns", "movements", "counts", "revaluation", "catalog-sync", "register-sales",
-    "basket", "cash-sales", "integration-exchange", "marking-check", "marking-write-off",
+    "basket", "cash-sales", "card-crash", "integration-exchange", "marking-check", "marking-write-off",
     "marking-receipt", "egais-inbox", "egais-schedule",
 )
 
@@ -43,6 +43,7 @@ def fixtures(utm, schedule, piot, gis):
     return {
         "RetailAdmin__Login": "acceptance_admin",
         "RetailAdmin__Password": secrets.token_hex(24),
+        "RetailRegisterPin__Pepper": secrets.token_hex(32),
         "Logging__LogLevel__Default": "Warning",
         "Integrations__EnableEmulator": "true",
         "Integrations__Secrets__exchange_acceptance": "synthetic-exchange-value",
@@ -81,7 +82,7 @@ def wait_for_server(process, port):
 
 
 def run(args, work, results):
-    for binary in ("dotnet", "initdb", "pg_ctl", "createdb"):
+    for binary in ("dotnet", "initdb", "pg_ctl", "createdb", "psql"):
         if not shutil.which(binary):
             raise RuntimeError(f"Put {binary} on PATH")
     version = sp.check_output(["initdb", "--version"], text=True).strip()
@@ -148,6 +149,14 @@ def run(args, work, results):
                         if rate:
                             entry["events_per_second"] = int(rate[1])
                 entry.update(passed=True, seconds=round(time.monotonic()-start, 3))
+            print("== stock-ledger-check ==", flush=True)
+            result = {"scenario": "stock-ledger-check", "passed": False}
+            results.append(result)
+            start = time.monotonic()
+            sp.run(["psql", "-X", "-d", "retail_fixture", "-f",
+                    str(ROOT / "tools/acceptance/stock-ledger-check.sql")],
+                   cwd=work, env=pgenv, check=True, timeout=40)
+            result.update(passed=True, seconds=round(time.monotonic()-start, 3))
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -184,7 +193,7 @@ def main():
         print(f"Acceptance failed: {error}", file=sys.stderr)
         return 1
     finally:
-        print(f"Passed {sum(item['passed'] for item in results)}/{len(args.selected)}")
+        print(f"Passed {sum(item['passed'] for item in results)}/{len(args.selected) + 1}")
         if args.report:
             with args.report.open("x", encoding="utf-8") as output:
                 json.dump({"completed": completed, "emulators": True, "requested": args.selected,

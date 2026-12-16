@@ -165,6 +165,12 @@ internal static class RegisterSaleScenario
             var wrongRegister = await LoginRaw(second, NewId(), ByteString.Empty);
             var keyId = Guid.Parse(author.OfflineTicket.ReceiptKeyId);
             var receipt = Sale(1000);
+            receipt.AgeEvidence = new RegisterAgeEvidence
+            {
+                AttemptId = NewId(),
+                CheckedAtUnixMs = DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeMilliseconds(),
+                Method = RegisterAgeMethod.Document
+            };
             var signed = Sign(receipt);
             var baseline = await audit.VerifyChainAsync(new VerifyChainRequest(), cancellationToken: token);
             var startBalance = await stock.GetBalanceAsync(new GetBalanceRequest
@@ -178,6 +184,13 @@ internal static class RegisterSaleScenario
             await ExpectErrorAsync(Submit(receipt, sender, sender.OfflineTicket.ReceiptKeyId, signed), StatusCode.PermissionDenied);
             await ExpectErrorAsync(Submit(receipt, wrongRegister, keyId.ToString(), signed), StatusCode.PermissionDenied);
             await ExpectErrorAsync(GetDocumentAsync(receipt), StatusCode.NotFound);
+
+            var invalidAge = receipt.Clone();
+            invalidAge.AgeEvidence.Method = RegisterAgeMethod.Unspecified;
+            await ExpectErrorAsync(Submit(invalidAge, sender, keyId.ToString(), Sign(invalidAge)), StatusCode.InvalidArgument);
+            var changedEvidence = receipt.Clone();
+            changedEvidence.AgeEvidence.AttemptId = NewId();
+            await ExpectErrorAsync(Submit(changedEvidence, sender, keyId.ToString(), signed), StatusCode.PermissionDenied);
 
             var actorClient = new Accounts.AccountsClient(BenchmarkAccess.Authorized(channel, author));
             await actorClient.LogoutAsync(new LogoutRequest(), cancellationToken: token);
@@ -193,6 +206,8 @@ internal static class RegisterSaleScenario
             }, cancellationToken: token);
             Require(startBalance.QuantityMilli - after.QuantityMilli == 1000, "relayed receipt adjusts stock once");
 
+            await ExpectErrorAsync(Submit(changedEvidence, sender, keyId.ToString(), Sign(changedEvidence)), StatusCode.AlreadyExists);
+
             await accounts.SetUserRolesAsync(new SetUserRolesRequest
             {
                 UserId = first.Id, Roles = { "stock_clerk" }, ExpectedRoles = { "cashier" }
@@ -205,7 +220,7 @@ internal static class RegisterSaleScenario
                 AfterPosition = baseline.CheckedEntries, PageSize = 100
             }, cancellationToken: token);
             var posting = entries.Entries.Where(entry => entry.SubjectId == receipt.ReceiptId).ToArray();
-            Require(posting.Select(entry => entry.Action).SequenceEqual(new[] { "inventory.sale_posted", "event.appended" })
+            Require(posting.Select(entry => entry.Action).SequenceEqual(new[] { "register.sale.age_verified", "inventory.sale_posted", "event.appended" })
                 && posting.All(entry => entry.ActorId == first.Id)
                 && entries.Entries.All(entry => entry.SubjectId != revoked.ReceiptId),
                 "relayed sale belongs to its original cashier");

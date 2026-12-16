@@ -1,4 +1,6 @@
 using Retail.Access.V1;
+using Google.Protobuf;
+using Retail.Inventory.V1;
 using Xunit;
 
 namespace Retail.Register.Tests;
@@ -42,6 +44,19 @@ public sealed partial class SynchronizationTests
             Assert.Equal(valid, cache.FindCashReceipt(receipt.Id)!.AgeVerification);
             Assert.Equal(valid, cache.LastAgeCheck(session.Origin, receipt.Id));
             Assert.Equal(valid, (await Pay()).AgeVerification);
+            var expected = receipt.ToSaleRequest();
+            Assert.Equal(valid.AttemptId.ToString(), expected.AgeEvidence.AttemptId);
+            Assert.Equal(valid.CheckedAt.ToUnixTimeMilliseconds(), expected.AgeEvidence.CheckedAtUnixMs);
+            Assert.Equal(RegisterAgeMethod.MaxEmulator, expected.AgeEvidence.Method);
+            Assert.Equal(expected, cache.FindCashReceipt(receipt.Id)!.ToSaleRequest());
+            var legacy = receipt with { IncludeAgeEvidenceInSync = false };
+            var legacyJson = System.Text.Json.JsonSerializer.Serialize(legacy);
+            Assert.DoesNotContain(nameof(CashReceipt.IncludeAgeEvidenceInSync), legacyJson);
+            var restored = System.Text.Json.JsonSerializer.Deserialize<CashReceipt>(legacyJson)!;
+            Assert.Equal(valid, restored.AgeVerification);
+            Assert.Null(restored.ToSaleRequest().AgeEvidence);
+            expected.AgeEvidence = null;
+            Assert.Equal(expected.ToByteArray(), restored.ToSaleRequest().ToByteArray());
             Assert.Equal(1, cache.ReadCashQueue(session.Origin, session.User.Id).Pending);
         }
         finally

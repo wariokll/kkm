@@ -28,9 +28,10 @@ internal static class Program
             }
 
             OpeningPackage package;
-            if (args is ["convert", var source, var ns, var warehouse, var csv, _])
+            if (args is ["convert" or "quality-csv" or "deduplicate-csv", var source, var ns, var warehouse, var csv, _])
                 package = OpeningPackage.FromCsv(csv, Guid.Parse(ns), source, Guid.Parse(warehouse));
-            else if (args is ["check", _] or ["import" or "verify", _, _])
+            else if (args is ["check", _] or ["import" or "verify" or "rollback-plan", _, _]
+                or ["reconcile", _, _, _] or ["rollback", _, _, "--apply"] or ["quality" or "deduplicate", _, _])
                 package = JsonSerializer.Deserialize<OpeningPackage>(File.ReadAllBytes(args[1]), OpeningPackage.Json)
                     ?? throw new InvalidDataException("Пустой пакет.");
             else
@@ -39,24 +40,40 @@ internal static class Program
                     namespace
                     convert SOURCE NAMESPACE_UUID WAREHOUSE_UUID input.csv package.json
                     check package.json
-                    import|verify package.json SERVER
+                    quality package.json NEW_DIRECTORY
+                    quality-csv SOURCE NAMESPACE_UUID WAREHOUSE_UUID input.csv NEW_DIRECTORY
+                    deduplicate package.json clean-package.json
+                    deduplicate-csv SOURCE NAMESPACE_UUID WAREHOUSE_UUID input.csv clean-package.json
+                    import|verify|rollback-plan package.json SERVER
+                    reconcile package.json SERVER NEW_DIRECTORY
+                    rollback package.json SERVER --apply
                     report YYYY-MM-DD YYYY-MM-DD NEW_DIRECTORY
                     """);
                 return 1;
             }
 
+            if (args[0] is "quality" or "quality-csv") return OpeningQuality.Write(package, args[^1]);
+            var deduplicate = args[0] is "deduplicate" or "deduplicate-csv";
+            var exactCopies = 0;
+            if (deduplicate) package = OpeningQuality.RemoveExactCopies(package, out exactCopies);
             var errors = package.Errors().ToList();
             foreach (var error in errors) Console.Error.WriteLine(error);
             if (errors.Count != 0) return 2;
             Console.WriteLine($"Проверено партий: {package.Lots.Length}, без штрихкода: {package.Lots.Count(l => l.Barcode == "")}, " +
-                $"стоимость до округления: {package.Lots.Sum(l => l.QuantityMilli * (decimal)l.UnitCostKopecks) / 100000m} руб.");
+                $"стоимость до округления: {package.Lots.Sum(l => l.QuantityMilli * (decimal)l.UnitCostKopecks / 100000m)} руб.");
             if (args[0] == "convert")
             {
                 using var outputFile = new FileStream(args[5], FileMode.CreateNew);
                 JsonSerializer.Serialize(outputFile, package, OpeningPackage.Json);
             }
-            if (args[0] is "check" or "convert") return 0;
-            return await OpeningImport.ExecuteAsync(new Uri(args[2], UriKind.Absolute), package, args[0], cancel.Token);
+            if (deduplicate)
+            {
+                using var outputFile = new FileStream(args[^1], FileMode.CreateNew);
+                JsonSerializer.Serialize(outputFile, package, OpeningPackage.Json);
+                Console.WriteLine($"Точных копий строк удалено: {exactCopies}. Порядок партий сохранён.");
+            }
+            if (deduplicate || args[0] is "check" or "convert") return 0;
+            return await OpeningImport.ExecuteAsync(new Uri(args[2], UriKind.Absolute), package, args[0], cancel.Token, args[0] == "reconcile" ? args[3] : null);
         }
         catch (RpcException e) { Console.Error.WriteLine($"gRPC {e.StatusCode}: {e.Status.Detail}"); }
         catch (PostgresException e) { Console.Error.WriteLine($"PostgreSQL: {e.SqlState} {e.MessageText}"); }

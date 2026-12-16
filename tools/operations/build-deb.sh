@@ -44,10 +44,12 @@ Depends: $deps
 Description: Retail application $app (self-contained .NET)
 EOF
     if [[ "$app" == Retail.Server ]]; then
-        for unit in retail-server.service retail-backup.service retail-backup.timer; do
+        for unit in retail-server.service retail-backup.service retail-backup.timer retail-monitor.service retail-monitor.timer; do
             install -Dm644 "$here/$unit" "$folder/usr/lib/systemd/system/$unit"
         done
-        install -Dm644 "$here/retail_ops.py" "$folder/opt/retail/tools/retail_ops.py"
+        for command in retail_ops.py retail_update.py retail_wal.py retail_diagnostics.py retail_watch.py; do
+            install -Dm644 "$here/$command" "$folder/opt/retail/tools/$command"
+        done
     else
         mkdir -p "$folder/usr/share/applications"
         cat > "$folder/usr/share/applications/$pkg.desktop" <<EOF

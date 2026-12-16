@@ -51,7 +51,8 @@ public sealed partial class StockCache
             receipt = new CashReceipt(basket.ReceiptId, ReadRegisterId(connection, transaction), basket.Origin, basket.CatalogEpoch,
                 warehouseId, basket.PriceTypeId, cashier.Id, cashier.Login, known?.CreatedAt ?? DateTimeOffset.UtcNow,
                 basket.Lines.ToArray(), basket.TotalKopecks, basket.VatKopecks, 0, 0, shift, BonusCard: basket.BonusCard,
-                TerminalOperationId: operation, AgeVerification: ageCheck);
+                TerminalOperationId: operation, AgeVerification: ageCheck,
+                IncludeAgeEvidenceInSync: known?.IncludeAgeEvidenceInSync ?? (ageCheck is not null));
             var body = JsonSerializer.SerializeToUtf8Bytes(receipt);
             if (known is not null && !body.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(known)))
             {

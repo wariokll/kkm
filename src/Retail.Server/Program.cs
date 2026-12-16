@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -12,9 +13,28 @@ using Retail.Server.Integrations;
 using Retail.Server.Integrations.Egais;
 using Retail.Server.Integrations.Marking;
 
-var builder = WebApplication.CreateBuilder(args);
+if (args is ["--deployment-capabilities"])
+{
+    Console.WriteLine("retail-deployment:1");
+    return;
+}
+
+var migrateOnly = args is ["--migrate-only"]; // No listener or background workers.
+var builder = WebApplication.CreateBuilder(migrateOnly ? [] : args);
 var connectionString = builder.Configuration.GetConnectionString("Journal")
     ?? throw new InvalidOperationException("Set ConnectionStrings__Journal to the PostgreSQL database.");
+// Offline updates keep credentials out of release artifacts. The launcher
+// selects only the database; host and account remain under site control.
+if (builder.Configuration["RetailDeployment:Database"] is { } deployedDatabase)
+{
+    if (!System.Text.RegularExpressions.Regex.IsMatch(deployedDatabase, @"\A[A-Za-z_][A-Za-z0-9_]{0,62}\z"))
+    {
+        throw new InvalidOperationException("Invalid deployment database name.");
+    }
+
+    connectionString = new NpgsqlConnectionStringBuilder(connectionString) { Database = deployedDatabase }.ConnectionString;
+}
+
 var port = builder.Configuration.GetValue("JournalPort", 5080);
 
 builder.WebHost.ConfigureKestrel(options =>
@@ -30,6 +50,7 @@ builder.Services.AddSingleton<IPasswordHasher<string>, PasswordHasher<string>>()
 builder.Services.AddSingleton<AccountStore>();
 builder.Services.AddSingleton<IRegisterReceiptAuthority>(services => services.GetRequiredService<AccountStore>());
 builder.Services.AddSingleton<NpgsqlDataSource>(_ => NpgsqlDataSource.Create(connectionString));
+builder.Services.AddHealthChecks().AddCheck<JournalDatabaseHealth>("postgres", tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
 builder.Services.AddSingleton<PostgresAuditJournal>();
 builder.Services.AddSingleton<IntegrationStore>();
 builder.Services.AddSingleton<IIntegrationSecrets, ConfigurationIntegrationSecrets>();
@@ -97,6 +118,8 @@ app.Use(async (context, next) =>
 });
 app.UseAuthentication();
 app.UseAuthorization();
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();
+app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") }).AllowAnonymous();
 app.MapGrpcService<AccountService>();
 app.MapGrpcService<AuditService>();
 app.MapGrpcService<JournalService>();
@@ -105,5 +128,13 @@ app.MapGrpcService<EgaisInboxService>();
 app.MapGrpcService<MarkingService>();
 await app.MapInventoryAsync();
 await app.Services.GetRequiredService<EgaisInboxStore>().InitializeAsync();
+if (migrateOnly)
+{
+    await using var check = app.Services.GetRequiredService<NpgsqlDataSource>()
+        .CreateCommand("SELECT max(version) FROM public.inventory_schema;");
+    Console.WriteLine($"retail-schema:{await check.ExecuteScalarAsync()}");
+    return;
+}
+
 await app.RunAsync();
 

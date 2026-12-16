@@ -156,7 +156,7 @@ public sealed partial class StockCache
         var receipt = new CashReceipt(basket.ReceiptId, ReadRegisterId(connection, transaction), basket.Origin,
             basket.CatalogEpoch, warehouse, basket.PriceTypeId, session.User.Id, session.User.Login, DateTimeOffset.UtcNow,
             basket.Lines.ToArray(), basket.TotalKopecks, basket.VatKopecks, received, received - basket.TotalKopecks, shift.Id,
-            AgeVerification: ageCheck);
+            AgeVerification: ageCheck, IncludeAgeEvidenceInSync: ageCheck is not null);
         var intent = new MarkedCashIntent(receipt, shift.DeviceId);
         using var insert = CashSaleCommand(connection, transaction, """
             INSERT INTO pending_marking_cash_sale(receipt_id, shift_id, intent)

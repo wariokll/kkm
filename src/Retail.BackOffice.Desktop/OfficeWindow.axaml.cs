@@ -34,6 +34,9 @@ public partial class OfficeWindow : Window
         Reason.TextChanged += (_, _) => ResetPreview();
         Search.TextChanged += (_, _) => FilterStock();
         Balances.SelectionChanged += (_, _) => Lots.ItemsSource = null;
+        ReceptionFilter.ItemsSource = new[] { "Все документы", "Требуют действия" };
+        ReceptionFilter.SelectedIndex = 0;
+        ReceptionFilter.SelectionChanged += (_, _) => RefreshReceptionView();
         Invoices.SelectionChanged += (_, _) =>
         {
             ClearInvoice();
@@ -170,6 +173,7 @@ public partial class OfficeWindow : Window
         Login.Text = Password.Text = Identity.Text = DocumentId.Text = DocumentInfo.Text = "";
         AuditRows.ItemsSource = null;
         ClearWarehouse();
+        ReceptionFilter.SelectedIndex = 0;
         if (old != null) await old.DisposeAsync();
     }
 
@@ -177,9 +181,7 @@ public partial class OfficeWindow : Window
     {
         Rows.Text = Reason.Text = Search.Text = "";
         ResetPreview();
-        Invoices.ItemsSource = null;
-        Inbox.Text = "Входящие документы";
-        ClearInvoice();
+        ClearReceptionJournal();
         stock = [];
         FilterStock();
         Lots.ItemsSource = null;

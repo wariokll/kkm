@@ -267,7 +267,11 @@ public sealed partial class TouchTests
     [Fact]
     public Task SensitiveActionDoesNotConfirmOnOpenAndCanBeCancelledByTouch() => Run(async (_, input, token) =>
     {
-        var owner = new StockWindow { Width = 800, Height = 600 };
+        // The confirmation needs an owner window, not a register session.
+        // StockWindow.Opened starts asynchronous SQLite initialization. That
+        // unrelated worker can still hold the database when Windows tears down
+        // this short-lived fixture, even after the window has closed.
+        var owner = new Window { Width = 800, Height = 600 };
         owner.Show();
         try
         {

@@ -51,7 +51,7 @@ internal sealed partial class PostgresInventory
     public Task<SubmitRegisterSaleReply> SubmitRegisterSaleAsync(Guid actor, Guid id, Guid register, Guid warehouse,
         Guid? customer, Guid? epoch, SaleLineData[] lines, RegisterSalePricing? pricing, RegisterBonusCard? bonusCard,
         RegisterCardPayment? card, EgaisSaleConfirmation? egais, RegisterMarkedFiscalConfirmation? marking,
-        byte[] request, CancellationToken token) =>
+        RegisterAgeEvidence? age, byte[] request, CancellationToken token) =>
         SubmitRegisterEventAsync(actor, id, register, null, epoch, request,
             async transaction =>
             {
@@ -75,6 +75,10 @@ internal sealed partial class PostgresInventory
                         else
                         {
                             await ApplyEgaisSaleAsync(sale, actor, id, register, warehouse, lines, pricing!, egais, token);
+                        }
+                        if (age is not null)
+                        {
+                            await audit.AppendAsync(sale, actor, "register.sale.age_verified", id, token);
                         }
                         if (card is not null)
                         {

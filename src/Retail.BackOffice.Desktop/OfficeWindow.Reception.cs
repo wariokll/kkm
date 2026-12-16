@@ -6,6 +6,7 @@ namespace Retail.BackOffice.Desktop;
 
 public partial class OfficeWindow
 {
+    private ReceptionRecord[]? receptionJournal;
     private ReceptionRecord? invoice;
     private ProductDetails? foundProduct;
     private ReceptionRecord? verified;
@@ -29,7 +30,7 @@ public partial class OfficeWindow
         invoice = null;
         InvoiceTitle.Text = "Выберите документ";
         InvoiceLines.ItemsSource = null;
-        Systems.Text = Scans.Text = Barcode.Text = "";
+        Systems.Text = ReceptionNextStep.Text = Scans.Text = Barcode.Text = "";
         Mapping.IsVisible = CheckArea.IsVisible = CheckActions.IsVisible = false;
         ClearMap();
         ClearScan();
@@ -51,15 +52,44 @@ public partial class OfficeWindow
 
     private void LoadReceipts(object? sender, RoutedEventArgs e) => Run(RefreshJournal);
 
-    private async Task RefreshJournal()
+    private void ClearReceptionJournal()
     {
+        receptionJournal = null;
         ClearInvoice();
         Invoices.ItemsSource = null;
-        var list = await Api.ReceiptsAsync(Location);
-        Invoices.ItemsSource = list.Select(r => new Choice<string>(r.Id,
-            $"№ {r.SupplierDocumentNumber}  ·  {Label(r.Status)}\n{r.SupplierReference} {(r.Simulation ? "· Эмуляция" : "")}")).ToArray();
-        Inbox.Text = $"Входящие: {list.Length}   ·   Ожидают приёмки: {list.Count(r => r.Status == "pending" && !r.Simulation)}";
-        StatusLine.Text = list.Length == 0 ? "Документов для выбранного склада нет." : "Выберите документ для просмотра статусов.";
+        Inbox.Text = "Входящие документы";
+    }
+
+    private async Task RefreshJournal()
+    {
+        ClearReceptionJournal();
+        receptionJournal = await Api.ReceiptsAsync(Location);
+        RefreshReceptionView();
+    }
+
+    private void RefreshReceptionView()
+    {
+        if (receptionJournal is not { } journal) return;
+        ClearInvoice();
+        Invoices.SelectedIndex = -1;
+        var actionOnly = ReceptionFilter.SelectedIndex == 1;
+        var rows = ReceptionQueue.Select(journal, actionOnly);
+        Invoices.ItemsSource = rows.Select(row =>
+        {
+            var r = row.Record;
+            var hint = row.Action.Category switch
+            {
+                ReceptionTask.Ordinary => "\nНужна сверка и приёмка",
+                ReceptionTask.Specialized => $"\nНужна проверка: {row.Action.Systems}",
+                _ => r.Simulation ? "\nЭмуляция" : ""
+            };
+            return new Choice<string>(r.Id, $"№ {r.SupplierDocumentNumber}  ·  {Label(r.Status)}{hint}\n{r.SupplierReference}");
+        }).ToArray();
+        var actionCount = actionOnly ? rows.Length : rows.Count(row => row.Action.Category != ReceptionTask.None);
+        Inbox.Text = $"Документы: {journal.Length}   ·   Требуют действия: {actionCount}";
+        StatusLine.Text = rows.Length > 0 ? "Выберите документ для просмотра статусов и следующего шага."
+            : actionOnly ? "На выбранном складе нет документов, требующих действия."
+            : "Документов для выбранного склада нет.";
     }
 
     private async Task OpenInvoice(string id)
@@ -74,8 +104,10 @@ public partial class OfficeWindow
         InvoiceLines.ItemsSource = record.Lines.Select(l => new Choice<string>(l.SupplierSku,
             $"{l.SupplierSku}   ·   {l.QuantityMilli / 1000m:0.###} × {l.UnitCostKopecks / 100m:N2} ₽   {l.ExpirationDate}\n" +
             (record.ProductIds.TryGetValue(l.SupplierSku, out var product) ? $"Товар: {product}" : "Не сопоставлено"))).ToArray();
-        CheckArea.IsVisible = CheckActions.IsVisible = Api.Rights.Clerk && record.Status == "pending";
-        Mapping.IsVisible = CheckArea.IsVisible && !record.Simulation;
+        var action = ReceptionQueue.ActionFor(record);
+        ReceptionNextStep.Text = action.Detail(record, Api.Rights.Clerk);
+        CheckArea.IsVisible = CheckActions.IsVisible = Api.Rights.Clerk && action.Category == ReceptionTask.Ordinary;
+        Mapping.IsVisible = Api.Rights.Clerk && action.Category != ReceptionTask.None;
         StatusLine.Text = record.StockDocumentId != "" ? $"Складской документ: {record.StockDocumentId}" : $"Приёмка: {record.Id}";
     }
 
@@ -107,6 +139,8 @@ public partial class OfficeWindow
     {
         ClearScan();
         if (invoice == null) throw new FormatException("Выберите документ.");
+        if (ReceptionQueue.ActionFor(invoice).Category != ReceptionTask.Ordinary)
+            throw new FormatException("Обычная сверка и проведение недоступны для этого документа.");
         var actual = new Dictionary<string, long>();
         foreach (var row in Scan.Read(Scans.Text ?? "", Operation.WriteOff))
         {

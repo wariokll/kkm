@@ -35,17 +35,29 @@
         <TabControl Grid.Row="1" x:Name="Pages">
           <TabItem Header="Приёмка">
             <Grid Margin="0,14,0,0" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="12">
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock x:Name="Inbox" Text="Входящие документы" Classes="heading" VerticalAlignment="Center"/>
-                <Button Grid.Column="1" Content="Обновить журнал" Click="LoadReceipts" AutomationProperties.AutomationId="LoadReceipts"/>
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+                <TextBlock x:Name="Inbox" Text="Входящие документы" Classes="heading" VerticalAlignment="Center"
+                           TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                <ComboBox Grid.Column="1" x:Name="ReceptionFilter" Width="184"
+                          AutomationProperties.Name="Фильтр входящих документов" AutomationProperties.AutomationId="ReceptionFilter"/>
+                <Button Grid.Column="2" Content="Обновить журнал" Click="LoadReceipts" AutomationProperties.AutomationId="LoadReceipts"/>
               </Grid>
               <Grid Grid.Row="1" ColumnDefinitions="2*,3*" ColumnSpacing="18">
-                <ListBox x:Name="Invoices" AutomationProperties.Name="Входящие документы"/>
-                <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
+                <ListBox x:Name="Invoices" AutomationProperties.Name="Входящие документы"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate>
+                      <TextBlock Text="{ReflectionBinding Label}" TextWrapping="Wrap"/>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+                <Grid Grid.Column="1" RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="10">
                   <TextBlock x:Name="InvoiceTitle" Classes="heading" TextWrapping="Wrap"/>
                   <TextBlock x:Name="Systems" Grid.Row="1" TextWrapping="Wrap" AutomationProperties.AutomationId="Systems"/>
-                  <ListBox Grid.Row="2" x:Name="InvoiceLines" AutomationProperties.Name="Позиции поставщика"/>
-                  <StackPanel x:Name="Mapping" Grid.Row="3" Spacing="6">
+                  <TextBlock x:Name="ReceptionNextStep" Grid.Row="2" Classes="caption"
+                             AutomationProperties.AutomationId="ReceptionNextStep"/>
+                  <ListBox Grid.Row="3" x:Name="InvoiceLines" AutomationProperties.Name="Позиции поставщика"/>
+                  <StackPanel x:Name="Mapping" Grid.Row="4" Spacing="6">
                     <TextBlock Classes="caption" Text="Для сопоставления выберите строку и отсканируйте штрихкод товара."/>
                     <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                       <TextBox x:Name="Barcode" PlaceholderText="Штрихкод" AutomationProperties.Name="Штрихкод сопоставления"/>
