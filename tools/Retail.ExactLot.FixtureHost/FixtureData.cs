@@ -47,6 +47,9 @@ internal sealed record FixtureSettings(string Database, string Token, string Clo
 
 internal static class FixtureData
 {
+    internal const string ProductName = "Synthetic Ordinary SKU";
+    internal const int QuantityDecimals = 3; // Seeded SKU has no configured measurement unit.
+
     internal static readonly Guid Warehouse = Guid.Parse("019b0000-0000-7000-8000-000000000001");
     internal static readonly Guid Register = Guid.Parse("019b0000-0000-7000-8000-000000000002");
     internal static readonly Guid Cashier = Guid.Parse("019b0000-0000-7000-8000-000000000003");
@@ -153,7 +156,7 @@ internal static class FixtureData
         var token = CancellationToken.None;
         static ReferenceIdentity Ref(Guid id, string name) => new(id, name, "exact-fixture", name);
         await inventory.AddReferenceAsync(Cashier, ReferenceKind.Warehouse, Ref(Warehouse, "Synthetic Warehouse"), null, "", token);
-        await inventory.AddReferenceAsync(Cashier, ReferenceKind.Product, Ref(Product, "Synthetic Ordinary SKU"), null, "", token);
+        await inventory.AddReferenceAsync(Cashier, ReferenceKind.Product, Ref(Product, ProductName), null, "", token);
         await inventory.AddReferenceAsync(Cashier, ReferenceKind.PriceType, Ref(PriceType, "Synthetic Retail Price"), null, "", token);
         await SeedPriceAsync(new(2031, 2, 14), VatBefore, PriceBefore, 1200, 2000, "before");
         await SeedPriceAsync(new(2031, 2, 15), VatAfter, PriceAfter, 2200, 1000, "after");

@@ -10,7 +10,7 @@ using Retail.Inventory.V1;
 using Retail.Pricing;
 using static Retail.Inventory.PostgresInventory;
 
-internal sealed class ExactLotService(PostgresInventory inventory, FixtureSettings settings) : ExactLot.ExactLotBase
+internal sealed partial class ExactLotService(PostgresInventory inventory, FixtureSettings settings, NpgsqlDataSource dataSource) : ExactLot.ExactLotBase
 {
     private static readonly string Warehouse = FixtureData.Warehouse.ToString();
     private static readonly string Register = FixtureData.Register.ToString();
@@ -22,7 +22,9 @@ internal sealed class ExactLotService(PostgresInventory inventory, FixtureSettin
         return Task.FromResult(new CapabilityReply
         {
             Version = "exact-lot-fixture-v1", SyntheticOnly = true, WarehouseId = Warehouse,
-            RegisterId = Register, CashierId = Cashier, PriceTypeId = FixtureData.PriceType.ToString()
+            RegisterId = Register, CashierId = Cashier, PriceTypeId = FixtureData.PriceType.ToString(),
+            ProductId = FixtureData.Product.ToString(), ProductName = FixtureData.ProductName,
+            WarehouseLocalDate = PreviewDate(settings.Today), QuantityDecimals = FixtureData.QuantityDecimals
         });
     }
 
@@ -187,16 +189,14 @@ internal sealed class ExactLotService(PostgresInventory inventory, FixtureSettin
         foreach (var line in selection)
         {
             var product = Id(line.ProductId);
-            await using var lot = Command(transaction, """
+            await using var lot = Command(transaction, $"""
                 SELECT l.expiration_date, COALESCE((
                     SELECT sum(qty) FROM exact_fixture_hold
                     WHERE lot_id = l.id AND receipt_id <> $4), 0)::bigint,
                     COALESCE((SELECT qty FROM exact_fixture_hold WHERE lot_id = l.id AND receipt_id = $4), 0)
                 FROM inventory_lot AS l JOIN inventory_product AS p ON p.id = l.product_id
                 WHERE l.id = $1 AND l.warehouse_id = $2 AND l.product_id = $3
-                    AND p.source_system = 'exact-fixture' AND NOT p.requires_egais_mark AND NOT p.requires_marking
-                    AND p.marking_group_id = 0 AND p.alcohol_kind = '' AND l.egais_registration_id IS NULL
-                    AND NOT EXISTS (SELECT 1 FROM inventory_marking_receipt_lot WHERE lot_id = l.id);
+                    AND {OrdinaryFixtureLotSql};
                 """, line.LotId, FixtureData.Warehouse, product, ownReceipt ?? Guid.Empty);
             await using var row = await lot.ExecuteReaderAsync(token);
             if (!await row.ReadAsync(token))

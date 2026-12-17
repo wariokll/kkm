@@ -11,6 +11,17 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+#if EXACT_LOT_FIXTURE
+        if (args is ["--exact-lot-fixture"])
+            return AppBuilder.Configure<RegisterApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+        Console.Error.WriteLine("Эта учебная сборка запускается только с --exact-lot-fixture и не открывает рабочую кассу.");
+        return 78;
+#else
+        if (args.Contains("--exact-lot-fixture", StringComparer.Ordinal))
+        {
+            Console.Error.WriteLine("Для --exact-lot-fixture нужна отдельная учебная сборка.");
+            return 78;
+        }
         if (args is ["--managed-register-capabilities"])
         {
             return RegisterMaintenance.PrintCapabilities();
@@ -58,6 +69,7 @@ internal static class Program
             }
         }
         return AppBuilder.Configure<RegisterApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+#endif
     }
 }
 
@@ -79,6 +91,14 @@ public sealed class RegisterApplication : Application
         {
             try
             {
+#if EXACT_LOT_FIXTURE
+                if (desktop.Args is ["--exact-lot-fixture"])
+                {
+                    desktop.MainWindow = ExactLotFixtureWindow.CreateFromEnvironment();
+                    base.OnFrameworkInitializationCompleted();
+                    return;
+                }
+#endif
                 desktop.MainWindow = StartupProblem is { } problem
                     ? ErrorWindow("Касса не запущена", problem)
                     : desktop.Args?.Contains("--demo") == true

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>false</IsPackable>
+    <DefineConstants Condition="'$(ExactLotFixture)' == 'true'">$(DefineConstants);EXACT_LOT_FIXTURE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Headless" VersionOverride="12.0.4" />

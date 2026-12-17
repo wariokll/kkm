@@ -6,6 +6,8 @@ option csharp_namespace = "Retail.ExactLot.Fixture.V1";
 // Disposable fixtures only. No fallback to a legacy RPC.
 service ExactLot {
   rpc Capability (CapabilityRequest) returns (CapabilityReply);
+  rpc ListPreviewLots (PreviewLotsRequest) returns (PreviewLotsReply);
+  rpc ResolvePreviewLot (ResolvePreviewLotRequest) returns (PreviewLot);
   rpc Prepare (PrepareRequest) returns (SaleQuote);
   rpc Begin (ClaimRequest) returns (SaleQuote);
   rpc CancelBeforeBegin (ClaimRequest) returns (SaleQuote);
@@ -20,6 +22,38 @@ message CapabilityReply {
   string register_id = 4;
   string cashier_id = 5;
   string price_type_id = 6;
+  string product_id = 7;
+  string product_name = 8;
+  string warehouse_local_date = 9;
+  int32 quantity_decimals = 10;
+}
+
+// All three ids must match the fixture enrollment and seeded ordinary SKU.
+message PreviewLotsRequest {
+  string warehouse_id = 1;
+  string register_id = 2;
+  string product_id = 3;
+}
+
+message ResolvePreviewLotRequest {
+  string warehouse_id = 1;
+  string register_id = 2;
+  string product_id = 3;
+  string code = 4;
+}
+
+message PreviewLotsReply {
+  repeated PreviewLot lots = 1;
+  string warehouse_local_date = 2;
+}
+
+message PreviewLot {
+  int64 lot_id = 1;
+  string code = 2;
+  string expiration_date = 3;
+  int64 free_quantity_milli = 4;
+  bool expired = 5;
+  string warehouse_local_date = 6;
 }
 
 message PrepareRequest {

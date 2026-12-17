@@ -31,7 +31,9 @@ internal static class Exercise
             var oldHeaders = new Metadata { { "authorization", "Bearer " + session.Token } };
             await ThrowsAsync(StatusCode.Unimplemented, () => client.CapabilityAsync(new(), oldHeaders, Deadline()).ResponseAsync);
             await ThrowsAsync(StatusCode.Unimplemented, () => client.PrepareAsync(new(), oldHeaders, Deadline()).ResponseAsync);
-            Console.WriteLine("Production server does not implement the v1 fixture capability or prepare; no fallback.");
+            await ThrowsAsync(StatusCode.Unimplemented, () => client.ListPreviewLotsAsync(new(), oldHeaders, Deadline()).ResponseAsync);
+            await ThrowsAsync(StatusCode.Unimplemented, () => client.ResolvePreviewLotAsync(new(), oldHeaders, Deadline()).ResponseAsync);
+            Console.WriteLine("Production server does not implement the v1 fixture capability, prepare or previews; no fallback.");
             return;
         }
         if (mode == "check-no-legacy")
@@ -50,6 +52,16 @@ internal static class Exercise
         Check(capability.SyntheticOnly && capability.Version == "exact-lot-fixture-v1");
         Check(capability.RegisterId == FixtureData.Register.ToString() && capability.CashierId == FixtureData.Cashier.ToString() &&
             capability.WarehouseId == FixtureData.Warehouse.ToString() && capability.PriceTypeId == FixtureData.PriceType.ToString());
+        Check(capability.ProductId == FixtureData.Product.ToString() && capability.ProductName == FixtureData.ProductName &&
+            capability.QuantityDecimals == FixtureData.QuantityDecimals);
+        var scope = new PreviewLotsRequest {
+            WarehouseId = capability.WarehouseId, RegisterId = capability.RegisterId, ProductId = capability.ProductId
+        };
+        ResolvePreviewLotRequest Label(string code) => new() {
+            WarehouseId = scope.WarehouseId, RegisterId = scope.RegisterId, ProductId = scope.ProductId, Code = code
+        };
+        Task<PreviewLotsReply> List() => client.ListPreviewLotsAsync(scope, headers, Deadline()).ResponseAsync;
+        Task<PreviewLot> Resolve(string code) => client.ResolvePreviewLotAsync(Label(code), headers, Deadline()).ResponseAsync;
         PrepareRequest Basket(string id, long lot, long quantity)
         {
             var request = new PrepareRequest
@@ -66,6 +78,24 @@ internal static class Exercise
 
         if (mode == "exercise-before")
         {
+            await ThrowsAsync(StatusCode.Unauthenticated, () => client.ListPreviewLotsAsync(scope, deadline: Deadline()).ResponseAsync);
+            await ThrowsAsync(StatusCode.Unauthenticated, () => client.ResolvePreviewLotAsync(Label("LOT1"), deadline: Deadline()).ResponseAsync);
+            var unscoped = scope.Clone();
+            unscoped.ProductId = First;
+            await ThrowsAsync(StatusCode.PermissionDenied, () => client.ListPreviewLotsAsync(unscoped, headers, Deadline()).ResponseAsync);
+            var unscopedLabel = Label("LOT1");
+            unscopedLabel.RegisterId = First;
+            await ThrowsAsync(StatusCode.PermissionDenied, () => client.ResolvePreviewLotAsync(unscopedLabel, headers, Deadline()).ResponseAsync);
+            var listed = await List();
+            Check(listed.WarehouseLocalDate == capability.WarehouseLocalDate && listed.Lots.Count == 2);
+            var previewFirst = listed.Lots.Single(lot => lot.LotId == 1);
+            Check(previewFirst.ExpirationDate == "2031-02-14" && !previewFirst.Expired &&
+                previewFirst.FreeQuantityMilli == 8000 && previewFirst.WarehouseLocalDate == listed.WarehouseLocalDate &&
+                (await Resolve(previewFirst.Code)).Equals(previewFirst));
+            foreach (var bad in new[] { "LOT1", "2000000000015", previewFirst.Code + " ", previewFirst.Code[..^1] + "01" })
+                await ThrowsAsync(StatusCode.InvalidArgument, () => Resolve(bad));
+            await ThrowsAsync(StatusCode.NotFound, () => Resolve("LOT1:11111111111111111111111111111111:1"));
+            File.WriteAllText(statePath + ".label", previewFirst.Code);
             var wrongTerminal = Basket(First, 1, 1000);
             wrongTerminal.RegisterId = NeverBegun;
             await ThrowsAsync(StatusCode.PermissionDenied, () => Prepare(wrongTerminal));
@@ -82,6 +112,7 @@ internal static class Exercise
             await ThrowsAsync(StatusCode.FailedPrecondition, () => Commit(first));
             var begun = await Begin(first);
             Check(begun.State == SaleState.Begun && (await Begin(begun)).Equals(begun));
+            Check((await Resolve(previewFirst.Code)).FreeQuantityMilli == 7000);
             await ThrowsAsync(StatusCode.FailedPrecondition, () => Cancel(begun));
             File.WriteAllBytes(statePath + ".begun", begun.ToByteArray());
 
@@ -89,12 +120,14 @@ internal static class Exercise
             Check(prepared.Count(q => q is not null) == 1);
             var winner = prepared.Single(q => q is not null)!;
             Check(winner.Lines[0].Selection.LotId == 2 && winner.TotalKopecks == 3600);
+            Check((await List()).Lots.Single(lot => lot.LotId == 2).FreeQuantityMilli == 0);
             var cancelled = await Cancel(winner);
             Check(cancelled.State == SaleState.Cancelled && (await Cancel(winner)).Equals(cancelled));
+            Check((await List()).Lots.Single(lot => lot.LotId == 2).FreeQuantityMilli == 3000);
             await ThrowsAsync(StatusCode.FailedPrecondition, () => Begin(winner));
             var waiting = await Prepare(Basket(NeverBegun, 2, 1000));
             File.WriteAllBytes(statePath + ".pending", waiting.ToByteArray());
-            Console.WriteLine("Phase 1: genuine concurrent exact hold, immutable price/VAT, wrong terminal and FIFO fallback refused.");
+            Console.WriteLine("Phase 1: scoped read-only lot preview with exact LOT1 match and held stock; concurrent reservations, immutable price/VAT, no FIFO fallback.");
 
             async Task<SaleQuote?> Race(string id)
             {
@@ -106,6 +139,9 @@ internal static class Exercise
         {
             var begun = SaleQuote.Parser.ParseFrom(File.ReadAllBytes(statePath + ".begun"));
             var waiting = SaleQuote.Parser.ParseFrom(File.ReadAllBytes(statePath + ".pending"));
+            var afterMidnight = await Resolve(File.ReadAllText(statePath + ".label"));
+            Check(afterMidnight.WarehouseLocalDate == "2031-02-15" && afterMidnight.Expired &&
+                afterMidnight.FreeQuantityMilli == 7000 && (await List()).Lots.First().Equals(afterMidnight));
             Check((await Prepare(Basket(First, 1, 1000))).Equals(begun)); // Persisted Prepare not reevaluated.
             Check((await Begin(begun)).Equals(begun));
             await ThrowsAsync(StatusCode.FailedPrecondition, () => Cancel(begun));

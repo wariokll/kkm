@@ -1,12 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <DefineConstants Condition="'$(ExactLotFixture)' == 'true'">$(DefineConstants);EXACT_LOT_FIXTURE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <ProjectReference Include="../Retail.Register/Retail.Register.csproj" />
     <InternalsVisibleTo Include="Retail.Register.Touch.Tests" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ExactLotFixture)' == 'true'">
+    <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
+    <Protobuf Include="../../tools/Retail.ExactLot.FixtureHost/exact_lot_fixture.proto" GrpcServices="Client" />
   </ItemGroup>
 </Project>
 
