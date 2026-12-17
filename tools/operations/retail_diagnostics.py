@@ -38,8 +38,11 @@ def fiscal(path, now, max_age):
         raise ValueError("Oversized fiscal status")
     status = json.loads(raw)
     storage, shift = status["Storage"], status["OpenShift"]
+    hardware_open = status.get("HardwareShiftOpen", False)
+    if type(hardware_open) is not bool:
+        raise ValueError("Invalid hardware shift state")
     data = {"fiscal_snapshot_stale": 0, "fiscal_attention": int(bool(status["Attention"])),
-            "shift_open": int(shift is not None)}
+            "shift_open": int(shift is not None or hardware_open)}
     for property_name, metric in (("Validity", "fiscal_storage_limit"), ("Capacity", "fiscal_capacity_limit")):
         val = storage[property_name]
         if type(val) is not int or val not in {0, 1, 2}:

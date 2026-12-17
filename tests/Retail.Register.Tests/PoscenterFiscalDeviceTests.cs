@@ -6,6 +6,33 @@ namespace Retail.Register.Tests;
 public sealed class PoscenterFiscalDeviceTests
 {
     [Theory]
+    [InlineData(3, true, true)]
+    [InlineData(3, false, true)]
+    [InlineData(1, false, false)]
+    public void SerialStatusReportsHardwareWithoutJournalOrFiscalCommands(int mode, bool shiftOpen, bool readsStorage)
+    {
+        var hardware = new DriverFixture { Mode = mode };
+        if (shiftOpen)
+        {
+            hardware.OpenShift(); // Prepare an already-open synthetic shift, outside the status call.
+        }
+        var status = PoscenterFiscalDevice.ReadSerialStatus(() => hardware);
+        Assert.Null(status.OpenShift);
+        Assert.Equal(shiftOpen, status.HardwareShiftOpen);
+        Assert.Equal(shiftOpen ? 7 : (int?)null, status.HardwareShiftNumber);
+        Assert.False(status.CanOpenShift);
+        Assert.Equal(mode != 3, status.Attention is not null);
+        Assert.Equal(readsStorage, status.Storage.HasDocumentsRemaining);
+        Assert.Equal(readsStorage ? 5000 : 0, status.Storage.DocumentsRemaining);
+        Assert.Equal(new[] { "state" }.Concat(readsStorage ? ["storage", "dispose"] : ["dispose"]), hardware.ReadTrace);
+        Assert.Equal(shiftOpen ? 1 : 0, hardware.Opens);
+        Assert.Equal(0, hardware.Closes + hardware.Receipts + hardware.CashMovements + hardware.XReports + hardware.Cancels);
+        var json = System.Text.Json.JsonSerializer.Serialize(status);
+        Assert.Contains(shiftOpen ? "\"HardwareShiftOpen\":true" : "\"HardwareShiftOpen\":false", json);
+        Assert.Equal(shiftOpen, json.Contains("\"HardwareShiftNumber\":7", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData(100_000, 10_057, 914)]
     [InlineData(25_000, 3_333, 303)]
     public void LargeQuantityPreservesTotalAndVatWithinDriverRounding(long quantity, long total, long vat)
@@ -343,8 +370,20 @@ public sealed class PoscenterFiscalDeviceTests
         public bool OmitReference { get; set; }
         public bool RejectPreparation { get; set; }
 
-        public PoscenterState ReadState() => new(_id, Mode, _shift, _shift ? 7 : 0, _current, _last, 0, Now);
-        public PoscenterStorage ReadStorage() => new(Now.AddDays(200), 5000);
+        public List<string> ReadTrace { get; } = [];
+
+        public PoscenterState ReadState()
+        {
+            ReadTrace.Add("state");
+            return new(_id, Mode, _shift, _shift ? 7 : 0, _current, _last, 0, Now);
+        }
+
+        public PoscenterStorage ReadStorage()
+        {
+            ReadTrace.Add("storage");
+            return new(Now.AddDays(200), 5000);
+        }
+
         public PoscenterDocument ReadDocument(int number) => _documents[number];
         public bool HasReceiptReference(int number, Guid receiptId) => _references.GetValueOrDefault(number) == receiptId;
         public void ValidateSalesConfiguration()
@@ -440,9 +479,7 @@ public sealed class PoscenterFiscalDeviceTests
             com?.Cancel();
         }
 
-        public void Dispose()
-        {
-        }
+        public void Dispose() => ReadTrace.Add("dispose");
 
         private void AddDocument(int kind, int operation, long amount)
         {

@@ -21,11 +21,13 @@ class DiagnosticsTests(unittest.TestCase):
         self.status.write_text(json.dumps({
             "DeviceId": "DO-NOT-INCLUDE", "Attention": "PRIVATE-DRIVER-MESSAGE",
             "OpenShift": {"Shift": {"Login": "PRIVATE-CASHIER"}, "ClosesBy": "2030-01-02T03:04:05+00:00"},
+            "HardwareShiftOpen": False,
             "Storage": {"Validity": 0, "Capacity": 2, "HasExpiration": True, "HasDocumentsRemaining": True}
         }))
         now = dt.datetime(2030, 1, 2, 3, 0, tzinfo=dt.timezone.utc)
         os.utime(self.status, (now.timestamp(), now.timestamp()))
         result = diag.fiscal(self.status, now, 90)
+        self.assertEqual(result["shift_open"], 1)
         self.assertEqual((result["shift_seconds_remaining"], result["shift_limit"], result["fiscal_capacity_limit"]),
                          (245, 1, 2))
         bundle = self.root / "out.zip"
@@ -38,6 +40,24 @@ class DiagnosticsTests(unittest.TestCase):
                 self.assertNotIn(b"DO-NOT", body)
         with self.assertRaises(FileExistsError):
             diag.save_bundle(bundle, {"metrics": result, "alerts": []})
+
+    def test_hardware_shift_without_journal_has_no_deadline(self):
+        for opened in (True, False):
+            with self.subTest(opened=opened):
+                self.status.write_text(json.dumps({
+                    "Attention": None, "OpenShift": None, "HardwareShiftOpen": opened, "HardwareShiftNumber": 731005,
+                    "Storage": {"Validity": 0, "Capacity": 1, "HasExpiration": False, "HasDocumentsRemaining": True}
+                }))
+                result = diag.fiscal(self.status, dt.datetime.now(dt.timezone.utc), 90)
+                self.assertEqual(result["shift_open"], int(opened))
+                self.assertNotIn("shift_seconds_remaining", result)
+                self.assertNotIn("shift_limit", result)
+                self.assertNotIn("731005", json.dumps(result))
+
+    def test_invalid_hardware_shift_state_is_not_treated_as_open(self):
+        self.status.write_text(json.dumps({"Attention": None, "OpenShift": None, "HardwareShiftOpen": "false", "Storage": {}}))
+        with self.assertRaises(ValueError):
+            diag.fiscal(self.status, dt.datetime.now(dt.timezone.utc), 90)
 
     def test_stale_status(self):
         self.status.write_text("invalid")

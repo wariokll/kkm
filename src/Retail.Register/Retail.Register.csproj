@@ -15,6 +15,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Retail.Register.Tests" />
+    <InternalsVisibleTo Include="Retail.Register.Desktop" />
   </ItemGroup>
 </Project>
 

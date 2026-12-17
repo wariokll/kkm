@@ -40,6 +40,10 @@ internal static class Program
             Console.Error.WriteLine("Эта учебная касса запускается только через локальный менеджер обновлений.");
             return 78;
         }
+        if (args is ["--kkt-status"])
+        {
+            return PrintFiscalStatus();
+        }
         try
         {
             RegisterDatabase.ConfigureFromEnvironment();
@@ -47,29 +51,38 @@ internal static class Program
         catch (InvalidOperationException failure)
         {
             Console.Error.WriteLine(failure.Message);
-            if (args is ["--kkt-status"])
-                return 1;
             RegisterApplication.StartupProblem = failure.Message;
-            return AppBuilder.Configure<RegisterApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
-        }
-        if (args is ["--kkt-status"])
-        {
-            try
-            {
-                var fiscal = FiscalConfiguration.Read();
-                var directory = Directory.CreateDirectory(StockWindow.RegisterDataPath());
-                var status = fiscal.Create(directory.FullName).ReadStatusAsync(CancellationToken.None).GetAwaiter().GetResult();
-                Console.WriteLine(JsonSerializer.Serialize(status));
-                return 0;
-            }
-            catch (Exception problem) when (problem is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
-            {
-                Console.Error.WriteLine(problem.Message);
-                return 1;
-            }
         }
         return AppBuilder.Configure<RegisterApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
 #endif
+    }
+
+    private static int PrintFiscalStatus()
+    {
+        try
+        {
+            var fiscal = FiscalConfiguration.Read(statusOnly: true);
+            FiscalDeviceStatus status;
+            if (fiscal.UsesSerial)
+            {
+                // No cashier journal, SQLCipher key or local cache is needed to read the physical device.
+                status = fiscal.ReadSerialStatus();
+            }
+            else
+            {
+                RegisterDatabase.ConfigureFromEnvironment();
+                var directory = Directory.CreateDirectory(StockWindow.RegisterDataPath());
+                status = fiscal.Create(directory.FullName).ReadStatusAsync(CancellationToken.None).GetAwaiter().GetResult();
+            }
+            Console.WriteLine(JsonSerializer.Serialize(status));
+            return 0;
+        }
+        catch (Exception problem) when (problem is IOException or UnauthorizedAccessException
+            or Microsoft.Data.Sqlite.SqliteException or InvalidOperationException)
+        {
+            Console.Error.WriteLine(problem.Message);
+            return 1;
+        }
     }
 }
 

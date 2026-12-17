@@ -15,13 +15,53 @@ public sealed class PoscenterFiscalDevice : IMarkingFiscalDevice
     private readonly TimeProvider _clock;
 
     public PoscenterFiscalDevice(string databasePath, IPAddress address, int port = 7778, int? password = null, int? taxSystem = null)
-        : this(databasePath, () => OperatingSystem.IsWindows()
-            ? new PoscenterDriver(address, port, password, taxSystem)
-            : throw new PoscenterException("Драйвер ПОСЦЕНТР работает в Windows."))
+        : this(databasePath, PoscenterConnection.Tcp(address, port), password, taxSystem)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(port, 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(port, 65535);
-        ArgumentNullException.ThrowIfNull(address);
+    }
+
+    internal PoscenterFiscalDevice(string databasePath, PoscenterConnection connection, int? password, int? taxSystem)
+        : this(databasePath, () => Connect(connection, password, taxSystem))
+    {
+        if (connection.IsSerial)
+        {
+            throw new PoscenterException("Последовательное подключение ККТ доступно только для --kkt-status.");
+        }
+    }
+
+    private static IPoscenterDriver Connect(PoscenterConnection connection, int? password, int? taxSystem = null) =>
+        OperatingSystem.IsWindows()
+            ? new PoscenterDriver(connection, password, taxSystem)
+            : throw new PoscenterException("Драйвер ПОСЦЕНТР работает в Windows.");
+
+    internal static FiscalDeviceStatus ReadSerialStatus(PoscenterConnection connection, int? password)
+    {
+        if (!connection.IsSerial)
+        {
+            throw new ArgumentException("Expected a serial POSCenter connection.", nameof(connection));
+        }
+        return ReadSerialStatus(() => Connect(connection, password));
+    }
+
+    internal static FiscalDeviceStatus ReadSerialStatus(Func<IPoscenterDriver> connect)
+    {
+        try
+        {
+            using var driver = connect();
+            var state = driver.ReadState();
+            var attention = state.FiscalMode != 3 ? "ФН вне фискального режима."
+                : state.CurrentDocument != 0 ? "ККТ сообщает о незавершённом документе."
+                : null;
+            return new FiscalDeviceStatus(state.DeviceId, null, ReadStorageStatus(driver, state, TimeProvider.System.GetUtcNow()),
+                attention, CanOpenShift: false)
+            {
+                HardwareShiftOpen = state.ShiftOpen,
+                HardwareShiftNumber = state.ShiftOpen && state.ShiftNumber > 0 ? state.ShiftNumber : null
+            };
+        }
+        catch (Exception problem) when (problem is COMException or RuntimeBinderException)
+        {
+            throw new PoscenterException("Обмен с драйвером ПОСЦЕНТР прервался. Проверьте связь с ККТ.", problem);
+        }
     }
 
     internal PoscenterFiscalDevice(string databasePath, Func<IPoscenterDriver> connect, TimeProvider? clock = null)
@@ -40,17 +80,22 @@ public sealed class PoscenterFiscalDevice : IMarkingFiscalDevice
             : pending is not null ? "ККТ ожидает сверку незавершённой операции."
             : state.CurrentDocument != 0 || state.ShiftOpen != (open is not null) || (tracked is not null && open is null)
                 ? "Состояние ККТ требует сверки с локальным журналом." : null;
-        var storage = state.FiscalMode == 3 ? driver.ReadStorage() : new PoscenterStorage(null, null);
         var now = ValidTime(state.Time);
         return new FiscalDeviceStatus(state.DeviceId, open is null ? null : new FiscalShiftStatus(open, open.OpenedAt.AddHours(24),
-            Limit(open.OpenedAt.AddHours(24), now, TimeSpan.FromHours(1))),
-            new FiscalStorageStatus(storage.Expiration ?? default, storage.DocumentsRemaining ?? 0,
-                storage.Expiration is { } expires ? Limit(expires, now, TimeSpan.FromDays(30)) : FiscalLimitState.Normal,
-                storage.DocumentsRemaining == 0 ? FiscalLimitState.Reached
-                    : storage.DocumentsRemaining is <= 100 || (state.WarningFlags & 4) != 0 ? FiscalLimitState.Approaching : FiscalLimitState.Normal,
-                storage.Expiration.HasValue, storage.DocumentsRemaining.HasValue), attention,
+            Limit(open.OpenedAt.AddHours(24), now, TimeSpan.FromHours(1))), ReadStorageStatus(driver, state, now), attention,
             CanOpenShift: state.FiscalMode == 3 && (pending?.Kind == "open" || attention is null && !state.ShiftOpen));
     }, token);
+
+    private static FiscalStorageStatus ReadStorageStatus(IPoscenterDriver driver, PoscenterState state, DateTimeOffset fallback)
+    {
+        var storage = state.FiscalMode == 3 ? driver.ReadStorage() : new PoscenterStorage(null, null);
+        var now = state.Time.Year > 1970 ? state.Time : fallback;
+        return new FiscalStorageStatus(storage.Expiration ?? default, storage.DocumentsRemaining ?? 0,
+            storage.Expiration is { } expires ? Limit(expires, now, TimeSpan.FromDays(30)) : FiscalLimitState.Normal,
+            storage.DocumentsRemaining == 0 ? FiscalLimitState.Reached
+                : storage.DocumentsRemaining is <= 100 || (state.WarningFlags & 4) != 0 ? FiscalLimitState.Approaching : FiscalLimitState.Normal,
+            storage.Expiration.HasValue, storage.DocumentsRemaining.HasValue);
+    }
 
     public Task<FiscalShift?> GetOpenShiftAsync(CancellationToken token) => Access((journal, _, state) =>
         AvailableShift(journal, state), token);

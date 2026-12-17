@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Net;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
@@ -44,10 +43,10 @@ internal sealed class PoscenterDriver : IPoscenterDriver
     private int _saleTaxSystem;
     private dynamic Driver => _instance;
 
-    public PoscenterDriver(IPAddress host, int port, int? password, int? taxSystem)
+    public PoscenterDriver(PoscenterConnection connection, int? password, int? taxSystem)
     {
         _configuredTaxSystem = taxSystem;
-        var endpoint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{host}/{port}")));
+        var endpoint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(connection.EndpointKey)));
         _connectionGate = new Mutex(false, "retail-poscenter-endpoint-" + endpoint);
         var acquired = false;
         try
@@ -67,18 +66,7 @@ internal sealed class PoscenterDriver : IPoscenterDriver
             _instance = CreateDriver();
             try
             {
-                Driver.ConnectionType = 6; // TCP socket
-                Driver.ProtocolType = 0; // Standard protocol
-                Driver.UseIPAddress = true;
-                Driver.IPAddress = host.ToString();
-                Driver.TCPPort = port;
-                Driver.Timeout = 3000;
-                Driver.TCPConnectionTimeout = 3000;
-                if (password is { } value)
-                {
-                    Driver.Password = value;
-                }
-                Check(Driver.Connect(), "Подключение");
+                Check(connection.Connect(_instance, password), "Подключение");
             }
             catch
             {

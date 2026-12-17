@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 
 namespace Retail.Register;
@@ -15,7 +16,15 @@ public sealed record FiscalStorageStatus(DateTimeOffset ExpiresAt, long Document
     FiscalLimitState Validity, FiscalLimitState Capacity, bool HasExpiration = true, bool HasDocumentsRemaining = true);
 
 public sealed record FiscalDeviceStatus(Guid DeviceId, FiscalShiftStatus? OpenShift, FiscalStorageStatus Storage,
-    string? Attention = null, bool CanOpenShift = true);
+    string? Attention = null, bool CanOpenShift = true)
+{
+    // Serial diagnostics intentionally do not open the local shift journal.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? HardwareShiftOpen { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? HardwareShiftNumber { get; init; }
+}
 
 public sealed partial class CashFiscalEmulator
 {
