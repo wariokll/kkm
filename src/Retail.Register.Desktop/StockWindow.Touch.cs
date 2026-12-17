@@ -100,7 +100,7 @@ public partial class StockWindow
         RegisterSyncButton.IsVisible = !viewingQueue;
         if (viewingQueue)
         {
-            _ = LoadReceiptQueueAsync(0);
+            StartReceiptQueueRead(0);
         }
         else
         {

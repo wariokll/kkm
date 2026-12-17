@@ -98,9 +98,9 @@ def fixture_paths(lab, name):
 
 
 def create_databases(data):
-    stock = """
-        PRAGMA user_version=13;
-        CREATE TABLE cash_sale(receipt_id text, journal_sequence int, receipt blob);
+    stock = f"""
+        PRAGMA user_version={updater.SCHEMA["stock"]};
+        CREATE TABLE cash_sale(receipt_id text, journal_sequence int, receipt blob, queue_created_at_utc_ms integer);
         CREATE TABLE cash_sale_fiscal(receipt_id text, confirmation blob);
         CREATE TABLE cash_egais_cancellation(receipt_id text, completed int);
         CREATE TABLE cash_marked_cancellation(receipt_id text, completed int);

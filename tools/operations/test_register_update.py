@@ -27,8 +27,8 @@ class RegisterReleaseTests(unittest.TestCase):
         self.stock = self.data / update.STOCK
         self.fiscal = self.data / update.FISCAL
         self.execute(self.stock, """
-            PRAGMA user_version=13;
-            CREATE TABLE cash_sale(receipt_id text, journal_sequence int, receipt blob);
+            PRAGMA user_version=14;
+            CREATE TABLE cash_sale(receipt_id text, journal_sequence int, receipt blob, queue_created_at_utc_ms integer);
             CREATE TABLE cash_sale_fiscal(receipt_id text, confirmation blob);
             CREATE TABLE cash_egais_cancellation(receipt_id text, completed int);
             CREATE TABLE cash_marked_cancellation(receipt_id text, completed int);
@@ -60,9 +60,20 @@ class RegisterReleaseTests(unittest.TestCase):
         before = self.stock.read_bytes(), self.fiscal.read_bytes()
         update.verify_quiet(self.data)
         self.assertEqual((self.stock.read_bytes(), self.fiscal.read_bytes()), before)
-        self.execute(self.stock, "PRAGMA user_version=14;")
-        with self.assertRaisesRegex(ValueError, "schema"):
-            update.verify_quiet(self.data)
+        for unsupported in (13, 15, 999):
+            self.execute(self.stock, f"PRAGMA user_version={unsupported};")
+            with self.subTest(schema=unsupported), self.assertRaisesRegex(ValueError, "schema"):
+                update.verify_quiet(self.data)
+
+    @patch("retail_register_update.probe_capability")
+    def test_refuses_previous_stock_schema_package_and_binary(self, probe):
+        probe.return_value = b"retail-register-maintenance:1:stock=13:fiscal=6:terminal=1"
+        with self.assertRaisesRegex(ValueError, "compatible controlled-emulator contract"):
+            update.capabilities(update.binary(self.publish, update.common.rid()))
+        old = {"product": "retail-register-emulator", "rid": update.common.rid(),
+               "schemas": {**update.SCHEMA, "stock": 13}, "version": "0.1.1", "previous": "0.1.0"}
+        with self.assertRaisesRegex(ValueError, "Unsupported register version or local schema"):
+            update.manifest(old)
 
     def test_opaque_or_encrypted_database_refused(self):
         opaque = b"unreadable sqlite header" * 10
@@ -82,7 +93,7 @@ class RegisterReleaseTests(unittest.TestCase):
             with self.subTest(table=table), self.assertRaisesRegex(ValueError, "pending"):
                 update.verify_quiet(self.data)
             self.execute(self.stock, f"DELETE FROM {table};")
-        self.execute(self.stock, "INSERT INTO cash_sale VALUES('other-cashier',NULL,X'7B7D');")
+        self.execute(self.stock, "INSERT INTO cash_sale(receipt_id,journal_sequence,receipt) VALUES('other-cashier',NULL,X'7B7D');")
         with self.assertRaisesRegex(ValueError, "pending"):
             update.verify_quiet(self.data)
 

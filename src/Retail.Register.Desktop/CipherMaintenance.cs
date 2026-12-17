@@ -45,7 +45,7 @@ internal static class CipherMaintenance
         try
         {
             var initial = DataSignature(data);
-            using var stock = ReadDatabase(data, "stock-cache.db", 13);
+            using var stock = ReadDatabase(data, "stock-cache.db", StockCache.CurrentSchemaVersion);
             using var fiscal = ReadDatabase(data, "fiscal-emulator.db", 6);
             if (!ExistsQuery(fiscal, "SELECT 1 FROM fiscal_emulator_device WHERE singleton=1;"))
                 return Unknown;
@@ -97,7 +97,7 @@ internal static class CipherMaintenance
             }
 
             if (!initial.SequenceEqual(DataSignature(data))) return Unknown;
-            Console.WriteLine("retail-register-ready:sqlcipher:1:stock=13:fiscal=6:terminal=1");
+            Console.WriteLine($"retail-register-ready:sqlcipher:1:stock={StockCache.CurrentSchemaVersion}:fiscal=6:terminal=1");
             return 0;
         }
         catch (Exception problem) when (problem is IOException or UnauthorizedAccessException or

@@ -7,6 +7,8 @@ namespace Retail.Register;
 
 public sealed partial class StockCache
 {
+    public const int CurrentSchemaVersion = 14;
+
     private readonly string _connectionString;
 
     public StockCache(string databasePath, IEnumerable<int>? ageRestrictedGroups = null)
@@ -185,14 +187,14 @@ public sealed partial class StockCache
         {
             InitializeCatalogNameSearch(connection, schema);
         }
-        if (version < 14)
+        if (version < CurrentSchemaVersion)
         {
-            schema.CommandText = """
+            schema.CommandText = $"""
                 ALTER TABLE cash_sale ADD COLUMN queue_created_at_utc_ms INTEGER;
                 CREATE INDEX cash_queue_rejected
                     ON cash_sale(server, cashier_id, sequence, receipt_id)
                     WHERE journal_sequence IS NULL AND last_rejection IS NOT NULL;
-                PRAGMA user_version = 14;
+                PRAGMA user_version = {CurrentSchemaVersion};
                 """;
             schema.ExecuteNonQuery();
         }

@@ -95,16 +95,20 @@ mv "$data/card-terminal-emulator.db" "$root/original-card.db"
 cp "$root/plain/card-terminal-emulator.db" "$data/card-terminal-emulator.db"
 must_refuse op check
 mv -f "$root/original-card.db" "$data/card-terminal-emulator.db"
-sql "$data/stock-cache.db" 'PRAGMA user_version=999;' > /dev/null
-assert_no_sidecars
+stock_schema=$(sql "$data/stock-cache.db" 'PRAGMA user_version;' | tail -n 1)
+test "$stock_schema" = 14
 token=0123456789abcdef0123456789abcdef
-printf '%s\n' "$token" > "$data/.retail-release.lock"
-code=0
-RETAIL_REGISTER_UPDATE_LEASE="$token" "$app" --managed-register-cipher-readiness > "$root/direct" 2>&1 || code=$?
-test "$code" = 5
-test ! -s "$root/direct"
-rm -- "$data/.retail-release.lock"
-sql "$data/stock-cache.db" 'PRAGMA user_version=13;' > /dev/null
+for unsupported in 13 999; do
+    sql "$data/stock-cache.db" "PRAGMA user_version=$unsupported;" > /dev/null
+    assert_no_sidecars
+    printf '%s\n' "$token" > "$data/.retail-release.lock"
+    code=0
+    RETAIL_REGISTER_UPDATE_LEASE="$token" "$app" --managed-register-cipher-readiness > "$root/direct" 2>&1 || code=$?
+    test "$code" = 5
+    test ! -s "$root/direct"
+    rm -- "$data/.retail-release.lock"
+done
+sql "$data/stock-cache.db" "PRAGMA user_version=$stock_schema;" > /dev/null
 
 op pack "$publish" "$root/approved.zip" 0.1.1 0.1.0 > "$root/release.json"
 digest=$(sha256sum -- "$root/approved.zip" | cut -d ' ' -f1)

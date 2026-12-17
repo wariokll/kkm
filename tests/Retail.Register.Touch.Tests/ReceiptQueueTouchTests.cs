@@ -35,7 +35,7 @@ public sealed partial class TouchTests
         Add(otherId, origin, "beta", StatusCode.PermissionDenied, exactTime, true);
         Add(invisibleOriginId, "http://localhost:51865", "alpha", StatusCode.NotFound, exactTime, true);
         var checksum = Snapshot();
-        var network = new QueueNoNetwork();
+        using var network = new QueueNoNetwork();
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var envData = Environment.GetEnvironmentVariable("RETAIL_REGISTER_DATA");
         var envKey = Environment.GetEnvironmentVariable("RETAIL_REGISTER_TERMINAL_KEY");
@@ -83,6 +83,7 @@ public sealed partial class TouchTests
                     await Ready(() => Find<Button>(window, "ReceiptQueueReload").IsEnabled);
                     Assert.Contains(firstId.ToString(), VisibleRows());
 
+                    Task interruptedRead;
                     using (var locked = sqlite.CreateCommand())
                     {
                         locked.CommandText = "BEGIN EXCLUSIVE;";
@@ -90,6 +91,7 @@ public sealed partial class TouchTests
                         try
                         {
                             Tap(window, "ReceiptQueueReload"); // Background SQLite read cannot complete yet.
+                            interruptedRead = window.WaitForReceiptQueueIdleAsync();
                             Assert.Empty(items.Items);
                             Tap(window, "SignOut"); // Real local sign-out invalidates the first request.
                             Assert.Empty(items.Items);
@@ -106,6 +108,8 @@ public sealed partial class TouchTests
                     Enter(beta);
                     Tap(window, Find<TabItem>(window, "RegisterReceiptQueueTab"));
                     await Ready(() => Find<Button>(window, "ReceiptQueueReload").IsEnabled);
+                    await interruptedRead.WaitAsync(limit.Token);
+                    Update(window);
                     Assert.Single(items.Items);
                     Assert.Contains(otherId.ToString(), VisibleRows());
                     Assert.DoesNotContain(firstId.ToString(), VisibleRows());
@@ -144,7 +148,13 @@ public sealed partial class TouchTests
                         Assert.True(valid(), "The receipt queue did not reach the expected visible state.");
                     }
                 }
-                finally { window.Close(); }
+                finally
+                {
+                    window.Close();
+                    // Windows does not unlink the SQLite file until the cancelled
+                    // operation actually returns and disposes its own connection.
+                    await window.WaitForReceiptQueueIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                }
                 return true;
             }, limit.Token);
         }
@@ -152,7 +162,7 @@ public sealed partial class TouchTests
         {
             Environment.SetEnvironmentVariable("RETAIL_REGISTER_DATA", envData);
             Environment.SetEnvironmentVariable("RETAIL_REGISTER_TERMINAL_KEY", envKey);
-            sqlite.Close();
+            sqlite.Dispose();
             Directory.Delete(scratch, recursive: true);
         }
 

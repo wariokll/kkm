@@ -19,13 +19,15 @@ import zipfile
 import retail_ops
 import retail_update as common
 
-CAPABILITY = b"retail-register-maintenance:1:stock=13:fiscal=6:terminal=1"
-SCHEMA = {"stock": 13, "fiscal": 6, "terminal": 1}
+# Only one exact local schema tuple is supported; switching a release never migrates databases.
+SCHEMA = {"stock": 14, "fiscal": 6, "terminal": 1}
+SCHEMA_SUFFIX = ":".join(f"{name}={version}" for name, version in SCHEMA.items()).encode("ascii")
+CAPABILITY = b"retail-register-maintenance:1:" + SCHEMA_SUFFIX
 MARKER = ".retail-managed"
 LEASE = ".retail-release.lock"
 BINDING = "retail-managed-emulator:2:"
 CIPHER_ENV = ("RETAIL_SQLITE_KEY_FILE", "RETAIL_SQLCIPHER_LIBRARY", "RETAIL_SQLCIPHER_SHA256")
-CIPHER_READY = b"retail-register-ready:sqlcipher:1:stock=13:fiscal=6:terminal=1"
+CIPHER_READY = b"retail-register-ready:sqlcipher:1:" + SCHEMA_SUFFIX
 CIPHER_CONTRACT = b"retail-register-cipher-probe:1"
 CIPHER_ERRORS = {3: "Fiscal shift is open", 4: "Register has pending work",
                  5: "Encrypted register state, key or schema could not be verified",

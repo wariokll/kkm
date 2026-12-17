@@ -5,15 +5,16 @@ namespace Retail.Register.Desktop;
 public partial class StockWindow
 {
     private CancellationTokenSource? _receiptQueueRead;
+    private Task _receiptQueueReads = Task.CompletedTask;
     private long _receiptQueueAfter;
     private long? _receiptQueueNext;
 
-    private void OnReceiptQueueFirst(object? sender, RoutedEventArgs args) => _ = LoadReceiptQueueAsync(0);
-    private void OnReceiptQueueReload(object? sender, RoutedEventArgs args) => _ = LoadReceiptQueueAsync(_receiptQueueAfter);
+    private void OnReceiptQueueFirst(object? sender, RoutedEventArgs args) => StartReceiptQueueRead(0);
+    private void OnReceiptQueueReload(object? sender, RoutedEventArgs args) => StartReceiptQueueRead(_receiptQueueAfter);
 
     private void OnReceiptQueueNext(object? sender, RoutedEventArgs args)
     {
-        if (_receiptQueueNext is { } next) _ = LoadReceiptQueueAsync(next);
+        if (_receiptQueueNext is { } next) StartReceiptQueueRead(next);
     }
 
     private bool ViewingReceiptQueue => !_lifetime.IsCancellationRequested && RegisterReceiptQueueTab is not null &&
@@ -23,8 +24,18 @@ public partial class StockWindow
     {
         // Existing refresh may change the queue. Reread SQLite only; never signal or join any sync/fiscal workflow.
         if (ViewingReceiptQueue)
-            _ = LoadReceiptQueueAsync(_receiptQueueAfter);
+            StartReceiptQueueRead(_receiptQueueAfter);
     }
+
+    private void StartReceiptQueueRead(long after)
+    {
+        var read = LoadReceiptQueueAsync(after);
+        // Cancelling a superseded read clears the UI immediately, but SQLite may
+        // still be inside a synchronous call and hold the file open until disposal.
+        _receiptQueueReads = _receiptQueueReads.IsCompleted ? read : Task.WhenAll(_receiptQueueReads, read);
+    }
+
+    internal Task WaitForReceiptQueueIdleAsync() => _receiptQueueReads;
 
     private static bool CanReadReceiptQueue(RegisterSession? session) =>
         session is not null && session.User.Roles.Contains("cashier") &&
