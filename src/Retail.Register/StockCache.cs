@@ -185,6 +185,17 @@ public sealed partial class StockCache
         {
             InitializeCatalogNameSearch(connection, schema);
         }
+        if (version < 14)
+        {
+            schema.CommandText = """
+                ALTER TABLE cash_sale ADD COLUMN queue_created_at_utc_ms INTEGER;
+                CREATE INDEX cash_queue_rejected
+                    ON cash_sale(server, cashier_id, sequence, receipt_id)
+                    WHERE journal_sequence IS NULL AND last_rejection IS NOT NULL;
+                PRAGMA user_version = 14;
+                """;
+            schema.ExecuteNonQuery();
+        }
         transaction.Commit();
     }
 

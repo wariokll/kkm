@@ -45,6 +45,7 @@ public partial class StockWindow : Window
         Closed += (_, _) =>
         {
             _stockTimer.Stop();
+            ResetReceiptQueueView();
             _lifetime.Cancel();
             SignInPanel.ResetPin();
             _session?.Dispose();
@@ -299,6 +300,8 @@ public partial class StockWindow : Window
         _refreshAgain = false;
         var previous = _session;
         _session = null;
+        ResetReceiptQueueView();
+        RegisterTabs.SelectedItem = RegisterCheckoutTab;
         ResetShift();
         StockResults.ItemsSource = null;
         ResetBasket();

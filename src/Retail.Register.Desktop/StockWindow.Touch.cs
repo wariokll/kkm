@@ -14,6 +14,8 @@ public partial class StockWindow
         if (RegisterRoot is null || PaymentBar is null) return;
         var compact = args.NewSize.Height < 560 || args.NewSize.Width < 790;
         Search.PlaceholderText = compact ? "Штрихкод" : "Сканируйте или введите штрихкод";
+        // Keep the paid-work screen and queue in one row on the smallest touch monitor.
+        RegisterReceiptQueueTab.Header = compact ? "Очередь" : "Очередь чеков";
         RegisterRoot.Margin = new Thickness(compact ? 4 : 16);
         RegisterRoot.RowSpacing = compact ? 2 : 4;
         StockPanel.RowSpacing = 0;
@@ -92,10 +94,19 @@ public partial class StockWindow
 
     private void OnRegisterTabChanged(object? sender, SelectionChangedEventArgs args)
     {
-        if (ReferenceEquals(sender, args.Source) && _session is not null
-            && ReferenceEquals(RegisterTabs?.SelectedItem, RegisterCheckoutTab))
+        if (!ReferenceEquals(sender, args.Source) || RegisterReceiptQueueTab is null || RegisterSyncButton is null)
+            return;
+        var viewingQueue = ReferenceEquals(RegisterTabs?.SelectedItem, RegisterReceiptQueueTab);
+        RegisterSyncButton.IsVisible = !viewingQueue;
+        if (viewingQueue)
         {
-            FocusInput();
+            _ = LoadReceiptQueueAsync(0);
+        }
+        else
+        {
+            ResetReceiptQueueView();
+            if (_session is not null && ReferenceEquals(RegisterTabs?.SelectedItem, RegisterCheckoutTab))
+                FocusInput();
         }
     }
 

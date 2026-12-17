@@ -100,7 +100,13 @@ public sealed partial class SynchronizationTests : IDisposable
         var basket = new SaleBasket(cache, session.Origin, fixture.PriceType, new DateOnly(2026, 1, 1));
         basket.AddBarcode(Barcode, 1000);
         var receipt = await cache.SaveCashSaleAsync(basket, fixture.Warehouse, session.User, 500, device, token);
+        var fiscalPending = Assert.Single(cache.ReadReceiptQueuePage(session.Origin, session.User).OwnReceipts);
+        Assert.Equal(receipt.Id, fiscalPending.ReceiptId);
+        Assert.Equal(receipt.CreatedAt.ToUnixTimeMilliseconds(), fiscalPending.CreatedAt!.Value.ToUnixTimeMilliseconds());
+        Assert.Equal(QueuedReceiptStage.AwaitingFiscalConfirmation, fiscalPending.Stage);
         await cache.FiscalizePendingCashSalesAsync(session.Origin, session.User.Id, device, token);
+        Assert.Equal(QueuedReceiptStage.AwaitingServer,
+            Assert.Single(cache.ReadReceiptQueuePage(session.Origin, session.User).OwnReceipts).Stage);
         using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _file, Pooling = false }.ToString()))
         {
             db.Open();
@@ -108,6 +114,8 @@ public sealed partial class SynchronizationTests : IDisposable
             command.CommandText = """
                 DROP TABLE pending_card_sale;
                 ALTER TABLE cash_sale DROP COLUMN event_sha256;
+                DROP INDEX cash_queue_rejected;
+                ALTER TABLE cash_sale DROP COLUMN queue_created_at_utc_ms;
                 DROP INDEX cached_catalog_name;
                 ALTER TABLE cached_catalog DROP COLUMN search_name;
                 ALTER TABLE pending_catalog DROP COLUMN search_name;

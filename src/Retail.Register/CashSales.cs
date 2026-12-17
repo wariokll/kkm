@@ -422,11 +422,11 @@ public sealed partial class StockCache
         var payload = receipt.OriginalReceiptId.HasValue
             ? receipt.ToReturnRequest(approvalId).ToByteArray() : receipt.ToSaleRequest().ToByteArray();
         using var save = CashSaleCommand(connection, transaction, """
-            INSERT INTO cash_sale(receipt_id, server, cashier_id, receipt, event, return_of, event_sha256)
-            VALUES ($id, $server, $cashier, $receipt, $event, $original, $checksum);
+            INSERT INTO cash_sale(receipt_id, server, cashier_id, receipt, event, return_of, event_sha256, queue_created_at_utc_ms)
+            VALUES ($id, $server, $cashier, $receipt, $event, $original, $checksum, $created);
             """, ("$id", receipt.Id.ToString()), ("$server", receipt.Origin), ("$cashier", receipt.CashierId),
             ("$receipt", json), ("$event", payload), ("$original", (object?)receipt.OriginalReceiptId?.ToString() ?? DBNull.Value),
-            ("$checksum", SHA256.HashData(payload)));
+            ("$checksum", SHA256.HashData(payload)), ("$created", receipt.CreatedAt.ToUnixTimeMilliseconds()));
         save.ExecuteNonQuery();
         SaveCashReceiptProof(connection, transaction, receipt.Id, pendingProof ?? session?.SignReceipt(receipt, payload));
         using var fiscal = CashSaleCommand(connection, transaction,

@@ -402,6 +402,10 @@ public partial class StockWindow
         {
             CashQueueMessage.Text = "Не удалось прочитать очередь чеков.";
         }
+        finally
+        {
+            UpdateVisibleReceiptQueue();
+        }
     }
 
     private static bool TryReadCash(string? text, out long kopecks)

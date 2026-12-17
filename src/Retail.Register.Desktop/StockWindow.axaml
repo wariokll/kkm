@@ -27,7 +27,7 @@
                         AutomationProperties.Name="Тип цены" AutomationProperties.AutomationId="PricePicker">
                 <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{ReflectionBinding Name}" TextTrimming="CharacterEllipsis"/></DataTemplate></ComboBox.ItemTemplate>
               </ComboBox>
-              <Button Grid.Column="4" Content="Обновить" AutomationProperties.AutomationId="Sync" Click="OnSync" />
+              <Button x:Name="RegisterSyncButton" Grid.Column="4" Content="Обновить" AutomationProperties.AutomationId="Sync" Click="OnSync" />
           <Button Grid.Column="5" Content="Выйти" AutomationProperties.AutomationId="SignOut" Click="OnSignOut" />
         </Grid>
       </Border>
@@ -237,13 +237,51 @@
             </Grid>
           </ScrollViewer>
         </TabItem>
+        <TabItem x:Name="RegisterReceiptQueueTab" Header="Очередь чеков" AutomationProperties.Name="Очередь чеков"
+                 AutomationProperties.AutomationId="RegisterReceiptQueueTab">
+          <Grid Margin="12,7" RowDefinitions="Auto,*,Auto" RowSpacing="6">
+            <StackPanel Spacing="3">
+              <TextBlock Text="Мои чеки в очереди · только просмотр" Classes="sectionTitle" TextWrapping="Wrap" />
+              <TextBlock x:Name="ReceiptQueueOther" TextWrapping="Wrap" Classes="detail"
+                         AutomationProperties.AutomationId="ReceiptQueueOther" />
+              <TextBlock x:Name="ReceiptQueueStatus" TextWrapping="Wrap" Classes="detail"
+                         AutomationProperties.AutomationId="ReceiptQueueStatus" AutomationProperties.LiveSetting="Polite" />
+            </StackPanel>
+            <ScrollViewer x:Name="ReceiptQueueScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <ItemsControl x:Name="ReceiptQueueItems" AutomationProperties.Name="Чеки текущего кассира" AutomationProperties.AutomationId="ReceiptQueueItems">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border Padding="8,6" BorderBrush="{DynamicResource RegisterLine}" BorderThickness="0,0,0,1">
+                      <StackPanel Spacing="2">
+                        <TextBlock Text="{ReflectionBinding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        <TextBlock Text="{ReflectionBinding Identity}" Classes="detail" TextWrapping="Wrap"/>
+                        <TextBlock Text="{ReflectionBinding Advice}" TextWrapping="Wrap"/>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+            <Grid Grid.Row="2" ColumnDefinitions="*,*,*" ColumnSpacing="5">
+              <Button x:Name="ReceiptQueueFirst" Content="В начало" IsEnabled="False" Click="OnReceiptQueueFirst"
+                      MinHeight="48" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="ReceiptQueueFirst"/>
+              <Button x:Name="ReceiptQueueReload" Grid.Column="1" Content="Перечитать" IsEnabled="False" Click="OnReceiptQueueReload"
+                      MinHeight="48" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="ReceiptQueueReload"/>
+              <Button x:Name="ReceiptQueueNext" Grid.Column="2" Content="Дальше" IsEnabled="False" Click="OnReceiptQueueNext"
+                      MinHeight="48" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="ReceiptQueueNext"/>
+            </Grid>
+          </Grid>
+        </TabItem>
       </TabControl>
 
       <ScrollViewer x:Name="RegisterBottomStatus" Grid.Row="2" MaxHeight="52" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <ScrollViewer.IsVisible>
-          <MultiBinding Converter="{x:Static conv:BoolConverters.Or}">
-            <Binding Path="IsVisible" ElementName="BasketMessage"/>
-            <Binding Path="IsVisible" ElementName="CashQueueMessage"/>
+          <MultiBinding Converter="{x:Static conv:BoolConverters.And}">
+            <Binding Path="!IsSelected" ElementName="RegisterReceiptQueueTab"/>
+            <MultiBinding Converter="{x:Static conv:BoolConverters.Or}">
+              <Binding Path="IsVisible" ElementName="BasketMessage"/>
+              <Binding Path="IsVisible" ElementName="CashQueueMessage"/>
+            </MultiBinding>
           </MultiBinding>
         </ScrollViewer.IsVisible>
         <StackPanel Spacing="2" Margin="12,2">
@@ -256,6 +294,13 @@
     </Grid>
     </Border>
     <TextBlock x:Name="Message" Grid.Row="1" TextWrapping="Wrap" Classes="detail"
-               IsVisible="{Binding Text, RelativeSource={RelativeSource Self}, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}" AutomationProperties.AutomationId="StockStatus" AutomationProperties.LiveSetting="Polite"/>
+               AutomationProperties.AutomationId="StockStatus" AutomationProperties.LiveSetting="Polite">
+      <TextBlock.IsVisible>
+        <MultiBinding Converter="{x:Static conv:BoolConverters.And}">
+          <Binding Path="!IsSelected" ElementName="RegisterReceiptQueueTab"/>
+          <Binding Path="Text" RelativeSource="{RelativeSource Self}" Converter="{x:Static conv:StringConverters.IsNotNullOrEmpty}"/>
+        </MultiBinding>
+      </TextBlock.IsVisible>
+    </TextBlock>
   </Grid>
 </Window>

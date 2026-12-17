@@ -19,6 +19,8 @@ internal static class Program
         try
         {
             if (args.FirstOrDefault() == "exchange-queue") return await ExchangeQueueExport.RunAsync(args, cancel.Token);
+            if (args is ["pilot-actual", var day, var zone, var mapping, var actual])
+                return await PilotActual.RunAsync(day, zone, mapping, actual, cancel.Token);
             if (args is ["namespace"]) { Console.WriteLine(Guid.CreateVersion7()); return 0; }
             if (args is ["replay-stock", _] or ["replay-stock", _, _])
             {
@@ -57,6 +59,7 @@ internal static class Program
                     report YYYY-MM-DD YYYY-MM-DD NEW_DIRECTORY
                     replay-stock NEW_DIRECTORY [WAREHOUSE_UUID]
                     exchange-queue SERVER YYYY-MM-DD YYYY-MM-DD NEW.csv [ADAPTER|-] [OPERATION|-] [STATUS|-]
+                    pilot-actual YYYY-MM-DD IANA_TIME_ZONE mapping.json NEW_DIRECTORY
                     """);
                 return 1;
             }
