@@ -63,20 +63,38 @@ internal sealed partial class ExactLotService
             ORDER BY l.id;
             """, FixtureData.Warehouse, FixtureData.Product, lotId ?? 0L);
         var reply = new PreviewLotsReply { WarehouseLocalDate = PreviewDate(date) };
-        await using var rows = await query.ExecuteReaderAsync(token);
-        while (await rows.ReadAsync(token))
+        await using (var rows = await query.ExecuteReaderAsync(token))
         {
-            var id = rows.GetInt64(0);
-            var expiration = rows.IsDBNull(1) ? (DateOnly?)null : rows.GetFieldValue<DateOnly>(1);
-            reply.Lots.Add(new PreviewLot
+            while (await rows.ReadAsync(token))
             {
-                LotId = id,
-                Code = PreviewCode(id, rows.GetGuid(3)),
-                ExpirationDate = expiration is { } expiry ? PreviewDate(expiry) : "",
-                FreeQuantityMilli = rows.GetInt64(2),
-                Expired = expiration is { } until && until < date,
-                WarehouseLocalDate = reply.WarehouseLocalDate
-            });
+                var id = rows.GetInt64(0);
+                var expiration = rows.IsDBNull(1) ? (DateOnly?)null : rows.GetFieldValue<DateOnly>(1);
+                reply.Lots.Add(new PreviewLot
+                {
+                    LotId = id,
+                    Code = PreviewCode(id, rows.GetGuid(3)),
+                    ExpirationDate = expiration is { } expiry ? PreviewDate(expiry) : "",
+                    FreeQuantityMilli = rows.GetInt64(2),
+                    Expired = expiration is { } until && until < date,
+                    WarehouseLocalDate = reply.WarehouseLocalDate
+                });
+            }
+        }
+        var standard = await ReadStandardPriceAsync(transaction, FixtureData.Product, date, token);
+        if (standard is not null)
+        {
+            foreach (var lot in reply.Lots)
+            {
+                lot.StandardUnitAmountKopecks = standard.Amount;
+                lot.StandardPriceId = standard.Id.ToString();
+                lot.StandardVatRateId = standard.VatRateId.ToString();
+                if (!lot.Expired && await ReadActiveMarkdownAsync(transaction, lot.LotId, FixtureData.Product,
+                    date, standard, token) is { } markdown)
+                {
+                    lot.MarkdownId = markdown.Id.ToString();
+                    lot.MarkdownUnitAmountKopecks = markdown.Amount;
+                }
+            }
         }
         return reply;
     }

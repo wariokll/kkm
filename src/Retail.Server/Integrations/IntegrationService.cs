@@ -10,7 +10,7 @@ using static Retail.Server.Integrations.IntegrationStore;
 namespace Retail.Server.Integrations;
 
 [Authorize(Roles = "admin")]
-internal sealed class IntegrationService(IntegrationStore store, IEnumerable<IIntegrationAdapter> adapters, UtmConnections utm)
+internal sealed partial class IntegrationService(IntegrationStore store, IEnumerable<IIntegrationAdapter> adapters, UtmConnections utm)
     : IntegrationExchange.IntegrationExchangeBase
 {
     public override Task<IntegrationRule> PublishRule(IntegrationRule request, ServerCallContext context)

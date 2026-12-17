@@ -97,9 +97,14 @@
               </Grid>
               <Grid Grid.Row="3" RowDefinitions="*,Auto" RowSpacing="7">
                 <ListBox x:Name="Lots" AutomationProperties.Name="Учётные партии и их сроки"/>
-                <Button Grid.Row="1" x:Name="StartLotWriteOff" Content="Списать выбранную партию…" HorizontalAlignment="Right"
-                        MinHeight="44" IsVisible="False" IsEnabled="False" Click="OpenLotWriteOff"
-                        AutomationProperties.AutomationId="StartLotWriteOff"/>
+                <WrapPanel Grid.Row="1" HorizontalAlignment="Right" ItemSpacing="8" LineSpacing="6">
+                  <Button x:Name="SaveLotExpiryLabel" Content="Учебная этикетка LOT1…" MinHeight="44"
+                          IsVisible="False" IsEnabled="False" Click="ExportLotExpiryLabel"
+                          AutomationProperties.AutomationId="SaveLotExpiryLabel"/>
+                  <Button x:Name="StartLotWriteOff" Content="Списать выбранную партию…"
+                          MinHeight="44" IsVisible="False" IsEnabled="False" Click="OpenLotWriteOff"
+                          AutomationProperties.AutomationId="StartLotWriteOff"/>
+                </WrapPanel>
               </Grid>
               <ScrollViewer Grid.Row="1" Grid.RowSpan="3" Grid.Column="1" VerticalScrollBarVisibility="Auto"
                             HorizontalScrollBarVisibility="Disabled" x:Name="StockExpiryPanel">

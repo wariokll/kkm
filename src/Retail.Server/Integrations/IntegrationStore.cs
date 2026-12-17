@@ -56,6 +56,8 @@ internal sealed partial class IntegrationStore(NpgsqlDataSource dataSource, Post
             );
             CREATE INDEX IF NOT EXISTS integration_exchange_history_order
                 ON integration_exchange_history(exchange_id, position);
+            CREATE INDEX IF NOT EXISTS integration_exchange_queue_order
+                ON integration_exchange_history(position) WHERE attempt = 0 AND status = 1 AND code = 'queued';
             """);
         await schema.ExecuteNonQueryAsync();
         await transaction.CommitAsync();

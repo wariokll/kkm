@@ -5,12 +5,13 @@ using Google.Protobuf;
 using Grpc.Core;
 using Npgsql;
 using Retail.ExactLot.Fixture.V1;
+using Retail.Audit;
 using Retail.Inventory;
 using Retail.Inventory.V1;
 using Retail.Pricing;
 using static Retail.Inventory.PostgresInventory;
 
-internal sealed partial class ExactLotService(PostgresInventory inventory, FixtureSettings settings, NpgsqlDataSource dataSource) : ExactLot.ExactLotBase
+internal sealed partial class ExactLotService(PostgresInventory inventory, FixtureSettings settings, NpgsqlDataSource dataSource, PostgresAuditJournal audit) : ExactLot.ExactLotBase
 {
     private static readonly string Warehouse = FixtureData.Warehouse.ToString();
     private static readonly string Register = FixtureData.Register.ToString();
@@ -19,14 +20,16 @@ internal sealed partial class ExactLotService(PostgresInventory inventory, Fixtu
     public override Task<CapabilityReply> Capability(CapabilityRequest request, ServerCallContext call)
     {
         Authenticate(call);
-        return Task.FromResult(new CapabilityReply
-        {
-            Version = "exact-lot-fixture-v1", SyntheticOnly = true, WarehouseId = Warehouse,
-            RegisterId = Register, CashierId = Cashier, PriceTypeId = FixtureData.PriceType.ToString(),
-            ProductId = FixtureData.Product.ToString(), ProductName = FixtureData.ProductName,
-            WarehouseLocalDate = PreviewDate(settings.Today), QuantityDecimals = FixtureData.QuantityDecimals
-        });
+        return Task.FromResult(BuildCapability());
     }
+
+    private CapabilityReply BuildCapability() => new()
+    {
+        Version = "exact-lot-fixture-v1", SyntheticOnly = true, WarehouseId = Warehouse,
+        RegisterId = Register, CashierId = Cashier, PriceTypeId = FixtureData.PriceType.ToString(),
+        ProductId = FixtureData.Product.ToString(), ProductName = FixtureData.ProductName,
+        WarehouseLocalDate = PreviewDate(settings.Today), QuantityDecimals = FixtureData.QuantityDecimals
+    };
 
     public override Task<SaleQuote> Prepare(PrepareRequest request, ServerCallContext call)
     {
@@ -213,21 +216,25 @@ internal sealed partial class ExactLotService(PostgresInventory inventory, Fixtu
     private static async Task<QuotedLot> QuoteCurrentAsync(NpgsqlTransaction transaction, SelectedLot line,
         DateOnly date, CancellationToken token)
     {
-        await using var command = Command(transaction, EffectiveProductPriceWithVatSql, Id(line.ProductId), FixtureData.PriceType, date);
-        await using var row = await command.ExecuteReaderAsync(token);
-        if (!await row.ReadAsync(token))
-            throw Fail(StatusCode.FailedPrecondition, "No effective ordinary price and VAT rate.");
-        var amount = row.GetInt64(5);
-        var rate = row.GetInt32(16);
-        if (amount is <= 0 or > 100_000_000_000 || row.GetInt32(9) != 0)
-            throw Fail(StatusCode.FailedPrecondition, "Discounted, free or oversized prices are outside the fixture.");
-        var (total, vat, _) = RegisterLinePricing.Calculate(amount, line.QuantityMilli, row.GetBoolean(7), rate, 0);
-        return new QuotedLot
+        var price = await ReadStandardPriceAsync(transaction, Id(line.ProductId), date, token)
+            ?? throw Fail(StatusCode.FailedPrecondition, "No supported effective ordinary price and VAT rate.");
+        var markdown = await ReadActiveMarkdownAsync(transaction, line.LotId, Id(line.ProductId), date, price, token);
+        var amount = markdown?.Amount ?? price.Amount;
+        var (total, vat, _) = RegisterLinePricing.Calculate(amount, line.QuantityMilli, price.IncludesVat, price.Rate, 0);
+        if (total <= 0)
+            throw Fail(StatusCode.FailedPrecondition, "The fixture sale line rounds to a zero payable amount.");
+        var quoted = new QuotedLot
         {
-            Selection = line.Clone(), PriceId = row.GetGuid(0).ToString(), UnitAmountKopecks = amount,
-            VatCode = row.GetString(6), PriceIncludesVat = row.GetBoolean(7), VatRateId = row.GetGuid(10).ToString(),
-            VatRateBasisPoints = rate, TotalKopecks = (long)total, VatKopecks = (long)vat
+            Selection = line.Clone(), PriceId = price.Id.ToString(), UnitAmountKopecks = amount,
+            VatCode = price.VatCode, PriceIncludesVat = price.IncludesVat, VatRateId = price.VatRateId.ToString(),
+            VatRateBasisPoints = price.Rate, TotalKopecks = (long)total, VatKopecks = (long)vat
         };
+        if (markdown is not null)
+        {
+            quoted.MarkdownId = markdown.Id.ToString();
+            quoted.StandardUnitAmountKopecks = price.Amount;
+        }
+        return quoted;
     }
 
     private static async Task<(byte[] Basket, SaleQuote Quote)?> ReadAsync(NpgsqlTransaction transaction,

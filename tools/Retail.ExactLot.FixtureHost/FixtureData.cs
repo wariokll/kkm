@@ -7,7 +7,7 @@ using Npgsql;
 using Retail.Inventory;
 using Retail.Inventory.V1;
 
-internal sealed record FixtureSettings(string Database, string Token, string ClockFile)
+internal sealed record FixtureSettings(string Database, string Token, string ClockFile, FixtureAdminGrant? MarkdownAdmin)
 {
     private static readonly TimeZoneInfo WarehouseZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Moscow");
 
@@ -41,7 +41,7 @@ internal sealed record FixtureSettings(string Database, string Token, string Clo
             Password = supplied.Password, Database = supplied.Database, SslMode = SslMode.Disable,
             SearchPath = "public", IncludeErrorDetail = false
         };
-        return new(database.ConnectionString, token, clock);
+        return new(database.ConnectionString, token, clock, FixtureAdminGrant.Read(token));
     }
 }
 
@@ -60,6 +60,7 @@ internal static class FixtureData
     internal static readonly Guid PriceBefore = Guid.Parse("019b0000-0000-7000-8000-000000000008");
     internal static readonly Guid PriceAfter = Guid.Parse("019b0000-0000-7000-8000-000000000009");
     internal static readonly Guid Intake = Guid.Parse("019b0000-0000-7000-8000-000000000010");
+    internal static readonly Guid MarkdownAdministrator = Guid.Parse("019b0000-0000-7000-8000-000000000011");
 
     internal static Task ClaimDatabaseAsync(PostgresInventory inventory, FixtureSettings settings, bool create) =>
         inventory.WriteAsync(async transaction =>
@@ -148,6 +149,24 @@ internal static class FixtureData
                     PRIMARY KEY (receipt_id, lot_id)
                 );
                 CREATE INDEX IF NOT EXISTS exact_fixture_hold_lot ON exact_fixture_hold(lot_id);
+                CREATE TABLE IF NOT EXISTS exact_fixture_lot_markdown (
+                    id uuid PRIMARY KEY,
+                    lot_id bigint NOT NULL REFERENCES inventory_lot(id),
+                    warehouse_id uuid NOT NULL REFERENCES inventory_warehouse(id),
+                    product_id uuid NOT NULL REFERENCES inventory_product(id),
+                    price_type_id uuid NOT NULL REFERENCES inventory_price_type(id),
+                    standard_price_id uuid NOT NULL REFERENCES inventory_product_price(id),
+                    unit_amount_kopecks bigint NOT NULL CHECK (unit_amount_kopecks > 0),
+                    effective_on date NOT NULL,
+                    cancelled_by uuid UNIQUE
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS exact_fixture_active_lot_markdown
+                    ON exact_fixture_lot_markdown(warehouse_id, product_id, lot_id, price_type_id)
+                    WHERE cancelled_by IS NULL;
+                CREATE TABLE IF NOT EXISTS exact_fixture_markdown_operation (
+                    id uuid PRIMARY KEY, actor uuid NOT NULL, kind text NOT NULL CHECK (kind IN ('apply', 'cancel')),
+                    request bytea NOT NULL, reply bytea NOT NULL
+                );
                 """);
             await state.ExecuteNonQueryAsync();
             return true;

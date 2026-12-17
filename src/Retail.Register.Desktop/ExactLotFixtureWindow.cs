@@ -1,5 +1,6 @@
 #if EXACT_LOT_FIXTURE
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -144,13 +145,30 @@ internal sealed class ExactLotFixtureWindow : Window
         if (intent?.Quote is { } quote && quote.Lines.Count == 1)
         {
             var line = quote.Lines[0];
+            var price = line.HasStandardUnitAmountKopecks
+                ? new RegisterLotPricePreview(line.StandardUnitAmountKopecks, line.UnitAmountKopecks).Describe()
+                : $"Обычная цена {Money(line.UnitAmountKopecks)} за ед.";
+            var next = intent.Phase switch
+            {
+                ExactLotPhase.Prepared or ExactLotPhase.BeginPending => "При начале стенд снова сверит цену и НДС. При изменении нужен новый расчёт.",
+                ExactLotPhase.Begun or ExactLotPhase.CommitPending or ExactLotPhase.Done => "Цена после начала не пересчитывается.",
+                _ => "Учебная котировка. Реальная цена и чек не устанавливаются."
+            };
+            var priceHeading = intent.Phase switch
+            {
+                ExactLotPhase.Prepared => "Расчёт до начала",
+                ExactLotPhase.Begun or ExactLotPhase.CommitPending or ExactLotPhase.Done => "Зафиксировано после начала",
+                _ => "Сохранённый учебный расчёт"
+            };
             details.Text = $"Партия №{line.Selection.LotId} · {Units(line.Selection.QuantityMilli)} ед.\n" +
-                $"Учебная цена {Money(line.UnitAmountKopecks)}/ед. · НДС {Money(line.VatKopecks)} · сумма {Money(quote.TotalKopecks)}\n" +
-                $"Дата склада при подготовке: {quote.WarehouseLocalDate}. Реальная цена и чек не устанавливаются.";
+                $"{priceHeading}: {price} ({(line.PriceIncludesVat ? "с НДС" : "без НДС")})\n" +
+                $"Учебная сумма {Money(quote.TotalKopecks)} · НДС {Money(line.VatKopecks)} · дата {quote.WarehouseLocalDate}\n{next}";
         }
         else if (intent is { } draft && draft.Request.Lines.Count == 1)
             details.Text = $"Учебный UUID закреплён за партией №{draft.Request.Lines[0].LotId}. Цена ещё не подтверждена.";
-        else details.Text = selected is { } choice ? $"Для учебной проверки выбрана партия №{choice.LotId}. Цена ещё не подтверждена."
+        else details.Text = selected is { } choice ? $"Выбрана партия №{choice.LotId}. " + (choice.PricePreview is { } preview
+                ? $"Справочно с НДС: {preview.Describe()} Сервер заново проверит цену при подготовке и начале."
+                : "Цена ещё не подтверждена.")
             : "Партия не выбрана. Код и ручной выбор указывают учётную партию, а не физическую упаковку.";
     }
 
@@ -177,7 +195,7 @@ internal sealed class ExactLotFixtureWindow : Window
             {
                 StatusCode.Unauthenticated or StatusCode.PermissionDenied or StatusCode.Unimplemented =>
                     "Учебный сервис не подтвердил доступ. Проверьте конфигурацию; рабочий сервер не используется.",
-                StatusCode.FailedPrecondition => "Стенд отклонил шаг: проверьте срок, цену, остаток и состояние резерва. UUID не заменён.",
+                StatusCode.FailedPrecondition => "Стенд отклонил шаг: проверьте срок, цену, остаток и состояние резерва. Цена и UUID не подменены. Если перевод не начат, сверку можно закончить и подготовить новый UUID.",
                 StatusCode.AlreadyExists => "Конфликт учебного UUID. Не заменяйте его без сверки состояния стенда.",
                 _ => "Нет подтверждения от стенда. Повторяйте только сохранённый шаг с тем же UUID."
             };
@@ -213,6 +231,23 @@ internal sealed class ExactLotFixtureWindow : Window
         if (Quantity(cap) is not { } amount) return;
         var context = new RegisterLotContext(draftId, cap.WarehouseId, cap.ProductId, amount, OperationalDate(cap.WarehouseLocalDate), mode);
         selected = null;
+        // The metadata belongs to the exact response row instance, not a mutable dictionary by lot ID.
+        // A delayed/cancelled reply cannot overwrite the price displayed for a newer row for the same lot.
+        var previews = new ConditionalWeakTable<OrdinaryExpiryLot, RegisterLotPricePreview>();
+        OrdinaryExpiryLot Map(PreviewLot lot)
+        {
+            var row = ToPreview(lot);
+            if (lot.HasStandardUnitAmountKopecks && lot.StandardUnitAmountKopecks > 0)
+            {
+                var markdown = lot.HasMarkdownUnitAmountKopecks && lot.MarkdownUnitAmountKopecks > 0
+                    && lot.MarkdownUnitAmountKopecks < lot.StandardUnitAmountKopecks
+                    && Guid.TryParseExact(lot.MarkdownId, "D", out var markdownId) && markdownId != Guid.Empty
+                    ? (long?)lot.MarkdownUnitAmountKopecks : null;
+                if ((!lot.HasMarkdownUnitAmountKopecks && lot.MarkdownId.Length == 0) || markdown is not null)
+                    previews.Add(row, new RegisterLotPricePreview(lot.StandardUnitAmountKopecks, markdown));
+            }
+            return row;
+        }
         var dialog = new RegisterLotPreviewWindow(context, cap.ProductName, "Синтетический склад", "ед.",
             async (_, ct) =>
             {
@@ -221,7 +256,7 @@ internal sealed class ExactLotFixtureWindow : Window
                 var data = await channel.Api.ListPreviewLotsAsync(new()
                 { WarehouseId = context.WarehouseId, RegisterId = cap.RegisterId, ProductId = context.ProductId }, channel.Call(ct));
                 var reply = new ListOrdinaryExpiryLotsReply { OperationalDate = data.WarehouseLocalDate };
-                reply.Lots.AddRange(data.Lots.Where(lot => lot.FreeQuantityMilli > 0).Select(ToPreview));
+                reply.Lots.AddRange(data.Lots.Where(lot => lot.FreeQuantityMilli > 0).Select(Map));
                 return reply;
             }, async (code, ct) =>
             {
@@ -230,8 +265,8 @@ internal sealed class ExactLotFixtureWindow : Window
                 var lot = await channel.Api.ResolvePreviewLotAsync(new()
                 { WarehouseId = context.WarehouseId, RegisterId = cap.RegisterId, ProductId = context.ProductId, Code = code }, channel.Call(ct));
                 if (lot.FreeQuantityMilli <= 0) throw new RpcException(new Status(StatusCode.NotFound, "No free fixture stock."));
-                return new ResolveOrdinaryExpiryLotReply { OperationalDate = lot.WarehouseLocalDate, Lot = ToPreview(lot) };
-            });
+                return new ResolveOrdinaryExpiryLotReply { OperationalDate = lot.WarehouseLocalDate, Lot = Map(lot) };
+            }, lot => previews.TryGetValue(lot, out var preview) ? preview : null);
         RegisterNumberEntry.FitHeight(dialog, this);
         var reviewed = await dialog.ShowDialog<RegisterLotSelection?>(this);
         if (!blocked && reviewed?.Context == context && Quantity(cap) == amount) selected = reviewed;
@@ -332,11 +367,17 @@ internal sealed class ExactLotFixtureWindow : Window
         if (quote.State != state || quote.Claim.Length != 32 || quote.ReceiptId != request.ReceiptId || quote.WarehouseId != cap.WarehouseId
             || quote.RegisterId != cap.RegisterId || quote.CashierId != cap.CashierId || quote.Lines.Count != 1
             || !request.Lines[0].Equals(quote.Lines[0].Selection) || quote.TotalKopecks != quote.Lines[0].TotalKopecks
-            || quote.TotalKopecks < 0 || !Guid.TryParseExact(quote.Lines[0].PriceId, "D", out _)
-            || !Guid.TryParseExact(quote.Lines[0].VatRateId, "D", out _))
+            || quote.TotalKopecks <= 0 || !Guid.TryParseExact(quote.Lines[0].PriceId, "D", out var priceId) || priceId == Guid.Empty
+            || !Guid.TryParseExact(quote.Lines[0].VatRateId, "D", out var vatId) || vatId == Guid.Empty
+            || quote.Lines[0].VatKopecks < 0 || quote.Lines[0].VatKopecks > quote.TotalKopecks
+            || quote.Lines[0].VatRateBasisPoints is < 0 or > 10000 || !ValidMarkdown(quote.Lines[0]))
             throw new InvalidDataException("Стенд вернул несовпадающий учебный UUID, партию, цену или состояние. Движение не подтверждено.");
         _ = OperationalDate(quote.WarehouseLocalDate);
     }
+
+    private static bool ValidMarkdown(QuotedLot line) => line.UnitAmountKopecks > 0 && (line.HasStandardUnitAmountKopecks
+        ? line.PriceIncludesVat && line.StandardUnitAmountKopecks > line.UnitAmountKopecks && Guid.TryParseExact(line.MarkdownId, "D", out var id) && id != Guid.Empty
+        : line.MarkdownId.Length == 0);
 
     private static ClaimRequest Claim(ExactLotFixtureIntent intent) => new()
     { ReceiptId = intent.Request.ReceiptId, Claim = intent.Quote!.Claim };

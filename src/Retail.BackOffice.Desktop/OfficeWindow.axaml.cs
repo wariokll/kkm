@@ -24,11 +24,13 @@ public partial class OfficeWindow : Window
 
     public OfficeWindow() : this(server => new OfficeClient(server)) { }
 
-    internal OfficeWindow(Func<string, OfficeClient> createClient)
+    internal OfficeWindow(Func<string, OfficeClient> createClient,Func<string,Task<LotLabelDestination?>>? pickLotLabel = null)
     {
         this.createClient = createClient;
+        this.pickLotLabel = pickLotLabel ?? PickLotLabelAsync;
         InitializeComponent();
         Lots.SelectionChanged += (_, _) => UpdateLotWriteOffAction();
+        ExpiryDate.SelectedDateChanged += (_, _) => UpdateLotLabelAction();
         Kind.ItemsSource = new[] { "Поступление", "Инвентаризация", "Списание", "Переоценка и уценка" };
         Kind.SelectionChanged += (_, _) => FormChanged();
         Kind.SelectedIndex = 0;

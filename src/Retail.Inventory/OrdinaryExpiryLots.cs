@@ -30,6 +30,16 @@ internal sealed partial class StockService
             request.AfterLotId, request.PageSize == 0 ? 50 : request.PageSize, context.CancellationToken);
     }
 
+    [Authorize(Roles = WriteRoles)]
+    public override Task<GetOrdinaryExpiryLotForLabelReply> GetOrdinaryExpiryLotForLabel(
+        GetOrdinaryExpiryLotForLabelRequest request, ServerCallContext context)
+    {
+        if (request.LotId <= 0) throw Invalid("Choose a positive lot ID from the selected warehouse and product.");
+        return inventory.GetOrdinaryExpiryLotForLabelAsync(RequiredId(request.WarehouseId, "warehouse_id"),
+            RequiredId(request.ProductId, "product_id"), Date(request.OperationalDate, "operational_date"),
+            request.LotId, context.CancellationToken);
+    }
+
     [Authorize(Roles = ReadRoles)]
     public override Task<ResolveOrdinaryExpiryLotReply> ResolveOrdinaryExpiryLot(
         ResolveOrdinaryExpiryLotRequest request, ServerCallContext context)
@@ -89,7 +99,7 @@ internal sealed partial class PostgresInventory
     public async Task<ListOrdinaryExpiryLotsReply> ListOrdinaryExpiryLotsAsync(Guid warehouse, Guid product,
         DateOnly operationalDate, long after, int pageSize, CancellationToken token)
     {
-        var rows = await ReadOrdinaryExpiryLotsAsync(warehouse,product,operationalDate,after,pageSize+1,null,token);
+        var rows = await ReadOrdinaryExpiryLotsAsync(warehouse,product,operationalDate,after,pageSize+1,null,null,token);
         var page = new ListOrdinaryExpiryLotsReply
         {
             OperationalDate = FormatDate(operationalDate), NextAfterLotId = after, HasMore = rows.Count > pageSize
@@ -102,7 +112,7 @@ internal sealed partial class PostgresInventory
     public async Task<ResolveOrdinaryExpiryLotReply> ResolveOrdinaryExpiryLotAsync(Guid warehouse, Guid product,
         DateOnly operationalDate, OrdinaryExpiryLotCode code, CancellationToken token)
     {
-        var rows = await ReadOrdinaryExpiryLotsAsync(warehouse,product,operationalDate,0,1,code,token);
+        var rows = await ReadOrdinaryExpiryLotsAsync(warehouse,product,operationalDate,0,1,code.LotId,code,token);
         if (rows.Count == 0)
         {
             throw Failure(StatusCode.NotFound, "No free ordinary lot matches this code, warehouse and product.");
@@ -110,8 +120,20 @@ internal sealed partial class PostgresInventory
         return new ResolveOrdinaryExpiryLotReply { OperationalDate = FormatDate(operationalDate), Lot = rows.Single() };
     }
 
+    public async Task<GetOrdinaryExpiryLotForLabelReply> GetOrdinaryExpiryLotForLabelAsync(Guid warehouse,
+        Guid product, DateOnly operationalDate, long lot, CancellationToken token)
+    {
+        var rows = await ReadOrdinaryExpiryLotsAsync(warehouse,product,operationalDate,0,1,lot,null,token);
+        if (rows.Count == 0) throw Failure(StatusCode.NotFound, "No free ordinary lot matches the warehouse, product and lot ID.");
+        return new GetOrdinaryExpiryLotForLabelReply
+        {
+            WarehouseId = warehouse.ToString(), ProductId = product.ToString(),
+            OperationalDate = FormatDate(operationalDate), Lot = rows.Single()
+        };
+    }
+
     private async Task<List<OrdinaryExpiryLot>> ReadOrdinaryExpiryLotsAsync(Guid warehouse, Guid product,
-        DateOnly operationalDate, long after, int limit, OrdinaryExpiryLotCode? code, CancellationToken token)
+        DateOnly operationalDate, long after, int limit, long? exactId, OrdinaryExpiryLotCode? code, CancellationToken token)
     {
         // Both discovery and exact resolution use the same read snapshot, ordinary-lot restrictions
         // and existing hold accounting. Neither operation creates a reservation or pins a checkout lot.
@@ -157,7 +179,7 @@ internal sealed partial class PostgresInventory
         query.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = warehouse });
         query.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = product });
         query.Parameters.Add(new NpgsqlParameter<long> { TypedValue = after });
-        query.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bigint, Value = (object?)code?.LotId ?? DBNull.Value });
+        query.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Bigint, Value = (object?)exactId ?? DBNull.Value });
         query.Parameters.Add(new NpgsqlParameter<int> { TypedValue = limit });
 
         var result = new List<OrdinaryExpiryLot>();

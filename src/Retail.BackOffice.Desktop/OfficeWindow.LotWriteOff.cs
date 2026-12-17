@@ -43,6 +43,7 @@ public partial class OfficeWindow
         StartLotWriteOff.IsVisible = allowed;
         StartLotWriteOff.IsEnabled = allowed && (pending || ReadSelectedLot(out _, out _, out _));
         StartLotWriteOff.Content = pending ? "Сверить отложенное списание…" : "Списать выбранную партию…";
+        UpdateLotLabelAction();
     }
 
     private void OpenLotWriteOff(object? sender, RoutedEventArgs args) => Run(async () =>

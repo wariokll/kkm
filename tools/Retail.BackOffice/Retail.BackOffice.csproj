@@ -4,6 +4,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Npgsql" />
+    <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
+    <Protobuf Include="../../contracts/integrations.proto" GrpcServices="Client" />
     <ProjectReference Include="../../src/Retail.Register/Retail.Register.csproj" />
     <Compile Include="../../src/Shared/RegisterLinePricing.cs" Link="RegisterLinePricing.cs" />
     <InternalsVisibleTo Include="Retail.BackOffice.Tests" />

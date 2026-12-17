@@ -10,7 +10,12 @@ namespace Retail.Register.Desktop.Tests;
 public sealed partial class TouchTests
 {
     [Fact]
-    public async Task ExactLotTrainingRetriesLostCommitWithDurableSameUuidAndBothInputs()
+    public Task ExactLotTrainingRetriesLostCommitWithDurableSameUuidAndBothInputs() => RunExactLotTraining(markdown: false);
+
+    [Fact]
+    public Task ExactLotTrainingMarkdownKeepsSelectedPriceOnRecovery() => RunExactLotTraining(markdown: true);
+
+    private static async Task RunExactLotTraining(bool markdown)
     {
         Assert.Equal("disposable-loopback", Environment.GetEnvironmentVariable("KKM_EXACT_LOT_UI_LIVE"));
         var options = ExactLotFixtureOptions.Read();
@@ -25,6 +30,18 @@ public sealed partial class TouchTests
         }, proof.Call(token));
         Assert.Equal(2, before.Lots.Count);
         var chosen = before.Lots.Single(lot => lot.LotId == 2);
+        var neighbor = before.Lots.Single(lot => lot.LotId == 1);
+        if (markdown)
+        {
+            Assert.True(neighbor.HasStandardUnitAmountKopecks);
+            Assert.Equal(1200, neighbor.StandardUnitAmountKopecks);
+            Assert.False(neighbor.HasMarkdownUnitAmountKopecks);
+            Assert.True(chosen.HasStandardUnitAmountKopecks);
+            Assert.Equal(1200, chosen.StandardUnitAmountKopecks);
+            Assert.True(chosen.HasMarkdownUnitAmountKopecks);
+            Assert.Equal(850, chosen.MarkdownUnitAmountKopecks);
+            Assert.True(Guid.TryParseExact(chosen.MarkdownId, "D", out _));
+        }
         var traffic = new ConcurrentQueue<(string Path, byte[] Body)>();
         var headless = HeadlessUnitTestSession.GetOrStartForAssembly(typeof(TouchTests).Assembly);
         await headless.Dispatch(async () =>
@@ -60,7 +77,15 @@ public sealed partial class TouchTests
                 Tap(dialog, "LotQuery");
                 await Until(() => Find<ListBox>(dialog, "LotCandidates").ItemCount == 2);
                 var list = Find<ListBox>(dialog, "LotCandidates");
+                if (markdown)
+                {
+                    list.SelectedIndex = 0;
+                    var regular = Find<TextBlock>(dialog, "LotDetail").Text;
+                    Assert.Contains("Обычная цена 12,00 ₽", regular);
+                    Assert.DoesNotContain("Уценка", regular);
+                }
                 list.SelectedIndex = 1;
+                if (markdown) AssertMarkdownLabel(Find<TextBlock>(dialog, "LotDetail").Text);
                 Tap(dialog, "LotApply");
                 await Until(() => Details(first).Contains("№2", StringComparison.Ordinal));
                 Tap(first, "ExactFixtureScan");
@@ -73,8 +98,10 @@ public sealed partial class TouchTests
                 Tap(dialog, "LotQuery");
                 await Until(() => Find<Button>(dialog, "LotApply").IsEnabled);
                 Assert.Contains("№2", Find<TextBlock>(dialog, "LotDetail").Text);
+                if (markdown) AssertMarkdownLabel(Find<TextBlock>(dialog, "LotDetail").Text);
                 Tap(dialog, "LotApply");
                 await Until(() => Details(first).Contains("№2", StringComparison.Ordinal));
+                if (markdown) AssertMarkdownLabel(Details(first));
                 Assert.DoesNotContain(traffic, call => call.Path.EndsWith("/Prepare", StringComparison.Ordinal));
                 Tap(first, "ExactFixtureAdvance");
                 await Until(() => new ExactLotFixtureJournal(options).Read()?.Phase == ExactLotPhase.Prepared);
@@ -83,8 +110,20 @@ public sealed partial class TouchTests
                 var line = Assert.Single(prepared.Quote!.Lines);
                 Assert.Equal(2, line.Selection.LotId);
                 Assert.Equal(1000, line.Selection.QuantityMilli);
-                Assert.Equal(1200, line.TotalKopecks);
-                Assert.Equal(200, line.VatKopecks);
+                if (markdown)
+                {
+                    Assert.Equal(850, line.TotalKopecks);
+                    Assert.Equal(850, line.UnitAmountKopecks);
+                    Assert.Equal(1200, line.StandardUnitAmountKopecks);
+                    Assert.Equal(chosen.MarkdownId, line.MarkdownId);
+                    AssertMarkdownLabel(Details(first));
+                    Assert.Contains("При начале стенд снова сверит цену", Details(first));
+                }
+                else
+                {
+                    Assert.Equal(1200, line.TotalKopecks);
+                    Assert.Equal(200, line.VatKopecks);
+                }
                 Assert.Equal(32, prepared.Quote.Claim.Length);
                 Assert.Equal(receiptId, Find<TextBox>(first, "ExactFixtureReceipt").Text);
                 Tap(first, "ExactFixtureAdvance");
@@ -113,6 +152,12 @@ public sealed partial class TouchTests
                 await Until(() => Find<Button>(resumed, "ExactFixtureAdvance").IsEnabled);
                 Assert.False(Find<Button>(resumed, "ExactFixtureScan").IsEnabled);
                 Assert.False(Find<Button>(resumed, "ExactFixtureManual").IsEnabled);
+                if (markdown)
+                {
+                    AssertMarkdownLabel(Details(resumed));
+                    Assert.Contains("после начала не пересчитывается", Details(resumed));
+                    Assert.Equal(850, new ExactLotFixtureJournal(options).Read()!.Quote!.TotalKopecks);
+                }
                 Tap(resumed, "ExactFixtureAdvance");
                 await Until(() => new ExactLotFixtureJournal(options).Read()?.Phase == ExactLotPhase.Done);
                 Assert.Contains("Оплаты, фискального чека", Find<TextBlock>(resumed, "ExactFixtureStatus").Text);
@@ -127,6 +172,8 @@ public sealed partial class TouchTests
             Assert.Equal(2, commits.Length);
             Assert.Equal(commits[0].Body, commits[1].Body);
             Assert.DoesNotContain(traffic, call => call.Path.Contains("retail.inventory.v1.Stock", StringComparison.Ordinal));
+            Assert.DoesNotContain(traffic, call => call.Path.EndsWith("/ApplyLotMarkdown", StringComparison.Ordinal)
+                || call.Path.EndsWith("/CancelLotMarkdown", StringComparison.Ordinal));
             return true;
         }, token);
         var after = await proof.Api.ListPreviewLotsAsync(new()
@@ -134,6 +181,11 @@ public sealed partial class TouchTests
         Assert.Equal(before.Lots[0], after.Lots[0]);
         Assert.Equal(chosen.FreeQuantityMilli - 1000, after.Lots.Single(lot => lot.LotId == chosen.LotId).FreeQuantityMilli);
 
+        static void AssertMarkdownLabel(string? text)
+        {
+            Assert.Contains("Уценка 8,50 ₽", text);
+            Assert.Contains("обычная 12,00 ₽", text);
+        }
         static string Details(Window window) => Find<TextBlock>(window, "ExactFixtureDetails").Text ?? "";
         static Window OnlyDialog(Window window) => Assert.Single(window.OwnedWindows, child => child.IsVisible);
         async Task Until(Func<bool> done)

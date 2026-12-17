@@ -6,7 +6,18 @@ namespace Retail.Register.Desktop;
 internal sealed record RegisterLotContext(Guid ReceiptId, string WarehouseId, string ProductId, long QuantityMilli,
     DateOnly Date, LotExpiryInteractionMode Mode);
 
-internal sealed record RegisterLotSelection(RegisterLotContext Context, long LotId, string Code);
+internal sealed record RegisterLotSelection(RegisterLotContext Context, long LotId, string Code,
+    RegisterLotPricePreview? PricePreview = null);
+
+internal sealed record RegisterLotPricePreview(long StandardUnitKopecks, long? MarkdownUnitKopecks)
+{
+    internal string Describe() => MarkdownUnitKopecks is { } marked
+        ? $"Уценка {Format(marked)} · обычная {Format(StandardUnitKopecks)} за ед."
+        : $"Обычная цена {Format(StandardUnitKopecks)} за ед.";
+
+    private static string Format(long kopecks) =>
+        (kopecks / 100m).ToString("0.00", CultureInfo.GetCultureInfo("ru-RU")) + " ₽";
+}
 
 internal static class RegisterLotPreview
 {

@@ -138,6 +138,13 @@ if (args is ["card-crash", var crashEndpoint] && Uri.TryCreate(crashEndpoint, Ur
     return 0;
 }
 
+if (args is ["integration-queue-lab", var queueEndpoint, var backOfficeDll]
+    && Uri.TryCreate(queueEndpoint, UriKind.Absolute, out var queueAddress))
+{
+    await IntegrationQueueLab.RunAsync(queueAddress, Path.GetFullPath(backOfficeDll));
+    return 0;
+}
+
 if (args is ["integration-exchange", var integrationEndpoint]
     && Uri.TryCreate(integrationEndpoint, UriKind.Absolute, out var integrationAddress))
 {

@@ -18,6 +18,7 @@ internal static class Program
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancel.Cancel(); };
         try
         {
+            if (args.FirstOrDefault() == "exchange-queue") return await ExchangeQueueExport.RunAsync(args, cancel.Token);
             if (args is ["namespace"]) { Console.WriteLine(Guid.CreateVersion7()); return 0; }
             if (args is ["replay-stock", _] or ["replay-stock", _, _])
             {
@@ -55,6 +56,7 @@ internal static class Program
                     rollback package.json SERVER --apply
                     report YYYY-MM-DD YYYY-MM-DD NEW_DIRECTORY
                     replay-stock NEW_DIRECTORY [WAREHOUSE_UUID]
+                    exchange-queue SERVER YYYY-MM-DD YYYY-MM-DD NEW.csv [ADAPTER|-] [OPERATION|-] [STATUS|-]
                     """);
                 return 1;
             }

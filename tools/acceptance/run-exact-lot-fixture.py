@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Synthetic exact-lot stock only: creates a new local PG cluster, no payment device or other service."""
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import secrets
@@ -57,14 +58,17 @@ def main():
         pg_env = dict(os.environ, PGPORT=str(db_port), PGHOST="127.0.0.1", PGUSER="exact_fixture",
                       PGPASSWORD=password, PGDATABASE=fixture_db, PGCONNECT_TIMEOUT="2")
         # No caller-supplied server configuration or secrets for either temporary host.
-        keep = ("PATH", "HOME", "DOTNET_ROOT", "DOTNET_CLI_HOME", "LD_LIBRARY_PATH", "TZDIR")
+        keep = ("PATH", "HOME", "DOTNET_ROOT", "DOTNET_CLI_HOME", "LD_LIBRARY_PATH", "TZDIR", "TMPDIR")
         isolated_env = {key: os.environ[key] for key in keep if key in os.environ}
         isolated_env["Logging__LogLevel__Default"] = "Warning"
         isolated_env["HOME"] = workdir
         def dsn(database):
             return f"Host=127.0.0.1;Port={db_port};Database={database};Username=exact_fixture;Password={password}"
         isolated_env.update(EXACT_LOT_FIXTURE_TOKEN=secrets.token_hex(32), EXACT_LOT_FIXTURE_DATABASE=dsn(fixture_db),
-                            EXACT_LOT_FIXTURE_CLOCK=str(clock))
+                            EXACT_LOT_FIXTURE_CLOCK=str(clock),
+                            EXACT_LOT_FIXTURE_MARKDOWN_ADMIN_TOKEN=secrets.token_hex(32),
+                            EXACT_LOT_FIXTURE_MARKDOWN_ADMIN_EXPIRES_UTC=(
+                                datetime.now(timezone.utc) + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"))
 
         def run(*args, env=isolated_env, **kwargs):
             return sp.run(args, env=env, cwd=work, check=True, timeout=60, **kwargs)
@@ -108,6 +112,12 @@ def main():
             exercise("check-unsupported", old_port, dict(isolated_env, EXACT_LOT_FIXTURE_OLD_ADMIN=old_admin))
             stop(production)
 
+            expired = sp.run(["dotnet", str(FIXTURE), "create", str(port())],
+                             cwd=work, env=dict(isolated_env, EXACT_LOT_FIXTURE_MARKDOWN_ADMIN_EXPIRES_UTC="2000-01-01T00:00:00Z"),
+                             capture_output=True, text=True, timeout=30)
+            assert expired.returncode and "future UTC expiry" in expired.stderr, expired.stderr
+            assert psql("SELECT to_regclass('exact_fixture_identity') IS NULL") == "t"
+
             number = port()
             database = fixture("create", number)
             wait_ready(database, number)
@@ -129,12 +139,18 @@ def main():
             assert psql("SELECT count(*) FROM exact_fixture_hold") == "0"
             assert psql("SELECT count(*) FROM exact_fixture_sale WHERE state = 4") == "1"
             assert psql("""SELECT m.lot_id, m.quantity_milli FROM inventory_movement m JOIN inventory_document d
-                ON d.id = m.document_id WHERE d.kind = 'sale'""") == "1|-1000"
+                ON d.id = m.document_id WHERE d.kind = 'sale'""") == "1|-1250"
             assert psql("""SELECT lot_id, sum(quantity_milli) FROM inventory_movement
-                GROUP BY lot_id ORDER BY lot_id""") == "1|7000\n2|3000"
+                GROUP BY lot_id ORDER BY lot_id""") == "1|6750\n2|3000"
             assert psql("SELECT count(*) FROM audit_entry WHERE action = 'inventory.sale_posted'") == "1"
             assert psql("SELECT count(*) FROM prototype_events") == "0"
-            print("Passed: stock ledger balances, one exact movement, one audit record, no retail journal.")
+            assert psql("SELECT count(*) FROM exact_fixture_markdown_operation") == "8"
+            assert psql("SELECT count(*) FROM exact_fixture_lot_markdown WHERE cancelled_by IS NULL") == "0"
+            assert psql("""SELECT action, count(*) FROM audit_entry WHERE action LIKE 'fixture.lot_markdown_%'
+                AND actor_id = '019b0000-0000-7000-8000-000000000011'
+                GROUP BY action ORDER BY action""") == "fixture.lot_markdown_applied|4\nfixture.lot_markdown_cancelled|4"
+            assert psql("SELECT amount_kopecks FROM inventory_product_price ORDER BY effective_from") == "1200\n2200"
+            print("Passed: one exact movement, eight admin audit records, no catalog price changes or retail journal.")
         finally:
             stop(database)
             stop(production)

@@ -8,6 +8,10 @@ service ExactLot {
   rpc Capability (CapabilityRequest) returns (CapabilityReply);
   rpc ListPreviewLots (PreviewLotsRequest) returns (PreviewLotsReply);
   rpc ResolvePreviewLot (ResolvePreviewLotRequest) returns (PreviewLot);
+  rpc MarkdownCapability (CapabilityRequest) returns (CapabilityReply);
+  rpc ListMarkdownTargets (PreviewLotsRequest) returns (PreviewLotsReply);
+  rpc ApplyLotMarkdown (LotMarkdownRequest) returns (LotMarkdownResult);
+  rpc CancelLotMarkdown (CancelLotMarkdownRequest) returns (LotMarkdownResult);
   rpc Prepare (PrepareRequest) returns (SaleQuote);
   rpc Begin (ClaimRequest) returns (SaleQuote);
   rpc CancelBeforeBegin (ClaimRequest) returns (SaleQuote);
@@ -54,6 +58,12 @@ message PreviewLot {
   int64 free_quantity_milli = 4;
   bool expired = 5;
   string warehouse_local_date = 6;
+  // Synthetic ordinary catalog prices shown here are VAT-inclusive.
+  optional int64 standard_unit_amount_kopecks = 7;
+  optional int64 markdown_unit_amount_kopecks = 8;
+  string markdown_id = 9;
+  string standard_price_id = 10;
+  string standard_vat_rate_id = 11;
 }
 
 message PrepareRequest {
@@ -92,6 +102,8 @@ message QuotedLot {
   bool price_includes_vat = 7;
   int64 total_kopecks = 8;
   int64 vat_kopecks = 9;
+  string markdown_id = 10;
+  optional int64 standard_unit_amount_kopecks = 11;
 }
 
 message SaleQuote {
@@ -104,4 +116,35 @@ message SaleQuote {
   string cashier_id = 7;
   string register_id = 8;
   string warehouse_id = 9;
+}
+
+// Synthetic administrator only. VAT-inclusive amounts; neither operation changes the SKU price catalog.
+message LotMarkdownRequest {
+  string operation_id = 1;
+  string warehouse_id = 2;
+  string product_id = 3;
+  string price_type_id = 4;
+  int64 lot_id = 5;
+  int64 unit_amount_kopecks = 6;
+  string reason = 7;
+  string expected_standard_price_id = 8;
+  string expected_vat_rate_id = 9;
+}
+
+message CancelLotMarkdownRequest {
+  string operation_id = 1;
+  string warehouse_id = 2;
+  string product_id = 3;
+  string price_type_id = 4;
+  int64 lot_id = 5;
+  string markdown_id = 6;
+  string reason = 7;
+}
+
+message LotMarkdownResult {
+  string operation_id = 1;
+  string markdown_id = 2;
+  bool cancelled = 3;
+  int64 standard_unit_amount_kopecks = 4;
+  int64 markdown_unit_amount_kopecks = 5;
 }

@@ -15,6 +15,7 @@ internal sealed class RegisterLotPreviewWindow : Window
     private readonly RegisterLotContext context;
     private readonly Func<long, CancellationToken, Task<ListOrdinaryExpiryLotsReply>> list;
     private readonly Func<string, CancellationToken, Task<ResolveOrdinaryExpiryLotReply>> resolve;
+    private readonly Func<OrdinaryExpiryLot, RegisterLotPricePreview?>? pricePreview;
     private readonly Button apply;
     private readonly Button query;
     private readonly TextBox code = Identify(new TextBox { MaxLength = 100, PlaceholderText = "Внутренний код LOT1…" }, "LotCode");
@@ -29,11 +30,12 @@ internal sealed class RegisterLotPreviewWindow : Window
 
     internal RegisterLotPreviewWindow(RegisterLotContext context, string product, string warehouse, string unit,
         Func<long, CancellationToken, Task<ListOrdinaryExpiryLotsReply>> list,
-        Func<string, CancellationToken, Task<ResolveOrdinaryExpiryLotReply>> resolve)
+        Func<string, CancellationToken, Task<ResolveOrdinaryExpiryLotReply>> resolve,
+        Func<OrdinaryExpiryLot, RegisterLotPricePreview?>? pricePreview = null)
     {
         if (context.Mode is not (LotExpiryInteractionMode.InternalLotCode or LotExpiryInteractionMode.ManualSelection))
             throw new ArgumentOutOfRangeException(nameof(context));
-        (this.context, this.list, this.resolve) = (context, list, resolve);
+        (this.context, this.list, this.resolve, this.pricePreview) = (context, list, resolve, pricePreview);
         Title = "Сведения о партии";
         Width = 590; Height = 470; MinWidth = 390; MinHeight = 340;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -43,7 +45,7 @@ internal sealed class RegisterLotPreviewWindow : Window
         apply = Button("Выбрать для проверки", "LotApply", () =>
         {
             if (!closed && active is null && selected is { } item && item.FreeQuantityMilli >= context.QuantityMilli)
-                Close(new RegisterLotSelection(context, item.LotId, item.LotCode));
+                Close(new RegisterLotSelection(context, item.LotId, item.LotCode, pricePreview?.Invoke(item)));
             return Task.CompletedTask;
         });
         apply.IsEnabled = false;
@@ -185,6 +187,8 @@ internal sealed class RegisterLotPreviewWindow : Window
         selected = active is null ? item : null;
         apply.IsEnabled = selected is not null && selected.FreeQuantityMilli >= context.QuantityMilli;
         detail.Text = selected is null ? "" : Label(selected) + (apply.IsEnabled ? "" : " · меньше нужного количества");
+        if (selected is not null && pricePreview is not null)
+            detail.Text += pricePreview(selected) is { } preview ? "\nСправочно с НДС: " + preview.Describe() : "\nЦена не подтверждена.";
     }
 
     private static string Quantity(long value) => (value / 1000m).ToString("0.###", Russian);

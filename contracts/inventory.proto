@@ -49,6 +49,7 @@ service Stock {
   rpc GetStockExpiry(GetStockExpiryRequest) returns (StockExpiryReply);
   rpc ListOrdinaryExpiryLots(ListOrdinaryExpiryLotsRequest) returns (ListOrdinaryExpiryLotsReply);
   rpc ResolveOrdinaryExpiryLot(ResolveOrdinaryExpiryLotRequest) returns (ResolveOrdinaryExpiryLotReply);
+  rpc GetOrdinaryExpiryLotForLabel(GetOrdinaryExpiryLotForLabelRequest) returns (GetOrdinaryExpiryLotForLabelReply);
   rpc ListWarehouses(ListWarehousesRequest) returns (ListWarehousesReply);
   rpc SyncStock(SyncStockRequest) returns (SyncStockReply);
   rpc SyncCatalog(SyncCatalogRequest) returns (SyncCatalogReply);
@@ -979,6 +980,21 @@ message ResolveOrdinaryExpiryLotRequest {
 message ResolveOrdinaryExpiryLotReply {
   string operational_date = 1;
   OrdinaryExpiryLot lot = 2;
+}
+
+// Read-only single-lot lookup for a stock clerk or administrator. Never applies to regulated stock.
+message GetOrdinaryExpiryLotForLabelRequest {
+  string warehouse_id = 1;
+  string product_id = 2;
+  int64 lot_id = 3;
+  string operational_date = 4;
+}
+
+message GetOrdinaryExpiryLotForLabelReply {
+  string warehouse_id = 1;
+  string product_id = 2;
+  string operational_date = 3;
+  OrdinaryExpiryLot lot = 4;
 }
 
 message OrdinaryExpiryLot {
