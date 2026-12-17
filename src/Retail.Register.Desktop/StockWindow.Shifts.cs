@@ -175,7 +175,7 @@ public partial class StockWindow
 
     private void UpdateCashControls()
     {
-        var active = !_fiscalBlocked && CanEditBasket && _openShift is not null && _basket is { Lines.Count: > 0 };
+        var active = !_fiscalBlocked && !LotPreviewBlocksPayment && CanEditBasket && _openShift is not null && _basket is { Lines.Count: > 0 };
         var marked = _basket?.HasMarkingCodes == true;
         CashReceived.IsEnabled = TakeCash.IsEnabled = UseExactCashButton.IsEnabled = active && (!marked || CanPayMarkedCash);
         TakeCard.IsEnabled = !_usesPoscenter && !marked && active && _basket!.TotalKopecks > 0;

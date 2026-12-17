@@ -19,7 +19,7 @@ public partial class StockWindow
 
     private async Task TakeCashAsync()
     {
-        if (_busy || _fiscalBlocked || !CanEditBasket || _session is not { } session || _cache is not { } cache || _basket is not { } basket
+        if (_busy || _fiscalBlocked || LotPreviewBlocksPayment || !CanEditBasket || _session is not { } session || _cache is not { } cache || _basket is not { } basket
             || WarehousePicker.SelectedItem is not Warehouse warehouse)
         {
             return;

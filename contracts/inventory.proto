@@ -47,6 +47,8 @@ service Stock {
   rpc GetDocumentCounterparty(GetDocumentCounterpartyRequest) returns (GetDocumentCounterpartyReply);
   rpc GetBalance(GetBalanceRequest) returns (GetBalanceReply);
   rpc GetStockExpiry(GetStockExpiryRequest) returns (StockExpiryReply);
+  rpc ListOrdinaryExpiryLots(ListOrdinaryExpiryLotsRequest) returns (ListOrdinaryExpiryLotsReply);
+  rpc ResolveOrdinaryExpiryLot(ResolveOrdinaryExpiryLotRequest) returns (ResolveOrdinaryExpiryLotReply);
   rpc ListWarehouses(ListWarehousesRequest) returns (ListWarehousesReply);
   rpc SyncStock(SyncStockRequest) returns (SyncStockReply);
   rpc SyncCatalog(SyncCatalogRequest) returns (SyncCatalogReply);
@@ -932,6 +934,60 @@ message StockExpiryReply {
   // Unallocated remainder omitted from the other buckets because an active EGAIS mark hold
   // locks the source line. This is not a count of the reserved markings.
   int64 egais_source_line_held_quantity_milli = 6;
+}
+
+// The default caller mode uses GetStockExpiry and must not enumerate or resolve lots.
+enum LotExpiryInteractionMode {
+  LOT_EXPIRY_INTERACTION_MODE_SUMMARY_ONLY = 0;
+  LOT_EXPIRY_INTERACTION_MODE_MANUAL_SELECTION = 1;
+  LOT_EXPIRY_INTERACTION_MODE_INTERNAL_LOT_CODE = 2;
+}
+
+enum StockLotExpiryStatus {
+  STOCK_LOT_EXPIRY_STATUS_UNSPECIFIED = 0;
+  STOCK_LOT_EXPIRY_STATUS_DATED_NOT_EXPIRED = 1;
+  STOCK_LOT_EXPIRY_STATUS_EXPIRED = 2;
+  STOCK_LOT_EXPIRY_STATUS_UNDATED = 3;
+}
+
+message ListOrdinaryExpiryLotsRequest {
+  string warehouse_id = 1;
+  string product_id = 2;
+  string operational_date = 3;
+  LotExpiryInteractionMode interaction_mode = 4;
+  // Zero starts a new listing. Pages are separate current snapshots.
+  int64 after_lot_id = 5;
+  // Default 50; maximum 100.
+  int32 page_size = 6;
+}
+
+message ListOrdinaryExpiryLotsReply {
+  string operational_date = 1;
+  repeated OrdinaryExpiryLot lots = 2;
+  int64 next_after_lot_id = 3;
+  bool has_more = 4;
+}
+
+message ResolveOrdinaryExpiryLotRequest {
+  string warehouse_id = 1;
+  string product_id = 2;
+  string operational_date = 3;
+  LotExpiryInteractionMode interaction_mode = 4;
+  string lot_code = 5;
+}
+
+message ResolveOrdinaryExpiryLotReply {
+  string operational_date = 1;
+  OrdinaryExpiryLot lot = 2;
+}
+
+message OrdinaryExpiryLot {
+  int64 lot_id = 1;
+  string expiration_date = 2;
+  int64 free_quantity_milli = 3;
+  StockLotExpiryStatus status = 4;
+  // Installation-scoped accounting reference, not a UPC/EAN, marking code, or sale permission.
+  string lot_code = 5;
 }
 
 message GetBalanceRequest {

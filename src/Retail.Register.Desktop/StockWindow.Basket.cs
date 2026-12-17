@@ -80,6 +80,11 @@ public partial class StockWindow
         }
 
         var input = Search.Text ?? "";
+        if (input.StartsWith("LOT1:", StringComparison.OrdinalIgnoreCase))
+        {
+            BasketMessage.Text = "Код партии не является штрихкодом товара. Используйте отдельный просмотр партии.";
+            return;
+        }
         var basket = _basket ?? new SaleBasket(cache, session.Origin, price!.Id, DateOnly.FromDateTime(DateTime.Today), warehouse.Id);
         if (input.StartsWith("]d2", StringComparison.Ordinal) || (input.Length >= 19
             && input.StartsWith("01", StringComparison.Ordinal) && input.AsSpan(16, 2).SequenceEqual("21")))
@@ -181,6 +186,7 @@ public partial class StockWindow
         RemoveBasketLine.IsEnabled = line is not null && CanEditBasket;
         BasketQuantity.IsEnabled = SetBasketQuantity.IsEnabled = RemoveBasketLine.IsEnabled && line!.MarkingCodes is null;
         BasketQuantity.Text = line is null ? "" : FormatQuantity(line.QuantityMilli);
+        RefreshLotPreview();
     }
 
     private void OnSetBasketQuantity(object? sender, RoutedEventArgs args) => EditBasketQuantity();
@@ -308,8 +314,9 @@ public partial class StockWindow
         BasketTotal.Text = FormatMoney(_basket?.TotalKopecks ?? 0);
         PaymentTitle.Text = "К оплате";
         BasketDetail.Text = "";
-        PaymentWarning.IsVisible = _basket?.HasMarkingCodes == true && !CanPayMarkedCash;
-        PaymentWarning.Text = PaymentWarning.IsVisible ? MarkingPaymentUnavailable : "";
+        PaymentWarning.IsVisible = LotPreviewBlocksPayment || _basket?.HasMarkingCodes == true && !CanPayMarkedCash;
+        PaymentWarning.Text = LotPreviewBlocksPayment ? LotPreviewPaymentUnavailable : PaymentWarning.IsVisible ? MarkingPaymentUnavailable : "";
+        RefreshLotPreview();
         if (_basket is not { } basket) return;
 
         var detail = $"НДС {FormatMoney(basket.VatKopecks)}";

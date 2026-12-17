@@ -12,7 +12,7 @@ using Xunit;
 
 namespace Retail.Register.Desktop.Tests;
 
-public sealed class TouchTests
+public sealed partial class TouchTests
 {
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<RegisterApplication>().UseHeadless(new());
 

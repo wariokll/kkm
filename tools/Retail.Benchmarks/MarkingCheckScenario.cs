@@ -227,6 +227,9 @@ internal static partial class MarkingCheckScenario
                     date, serial => Code(serial).DataMatrix, token);
             }
 
+            await VerifyOrdinaryLotHoldAsync(channel, stock, commercial, products[0], milk, retail.Id, vat.Code,
+                Code("ordinary-expiry-hold").DataMatrix, token);
+
             var ambiguous = Reference("Second SKU with the same GTIN");
             ambiguous.Barcode = Gtin(milk);
             await stock.AddProductAsync(ambiguous, cancellationToken: token);

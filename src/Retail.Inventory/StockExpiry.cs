@@ -25,13 +25,35 @@ internal sealed partial class StockService
 
 internal sealed partial class PostgresInventory
 {
+    // Expressions shared by the read-only total and drill-down views. The caller supplies alias lot.
+    private const string ExpiryFreeQuantitySql = """
+        GREATEST(
+            COALESCE((SELECT sum(quantity_milli) FROM inventory_movement WHERE lot_id = lot.id), 0)
+            - COALESCE((SELECT sum(held.quantity_milli) FROM (
+                SELECT quantity_milli FROM inventory_egais_write_off_claim WHERE lot_id = lot.id
+                UNION ALL SELECT quantity_milli FROM inventory_marked_sale_lot WHERE lot_id = lot.id
+                UNION ALL SELECT quantity_milli FROM inventory_marking_write_off_lot WHERE lot_id = lot.id
+            ) AS held), 0), 0)
+        """;
+
+    // Raw EGAIS marks hold the source line, not a particular derived lot.
+    private const string ExpiryEgaisSourceHoldSql = """
+        EXISTS (
+            SELECT 1 FROM inventory_egais_mark AS mark
+            JOIN inventory_egais_reserved_mark AS claim ON claim.code = mark.code
+            JOIN inventory_egais_sale_reservation AS active ON active.reservation_id = claim.reservation_id
+            WHERE mark.receipt_id = lot.receipt_id AND mark.waybill_line = lot.egais_waybill_line
+                AND active.expires_at > statement_timestamp()
+        )
+        """;
+
     public async Task<StockExpiryReply> GetStockExpiryAsync(Guid warehouse, Guid product, DateOnly operationalDate,
         StockExpiryScope scope, CancellationToken token)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(token);
         // A single statement reads stock and all holds at one MVCC snapshot. Dates classify that snapshot,
         // not an historical stock ledger and not a verification of any particular package.
-        await using var query = new NpgsqlCommand("""
+        await using var query = new NpgsqlCommand($$"""
             WITH selected AS (
                 SELECT lot.id, lot.receipt_id, lot.egais_waybill_line, lot.expiration_date
                 FROM inventory_lot AS lot
@@ -40,23 +62,8 @@ internal sealed partial class PostgresInventory
                         WHEN EXISTS (SELECT 1 FROM inventory_marking_receipt_lot AS traced WHERE traced.lot_id = lot.id) THEN 3
                         ELSE 2 END)
             ), free_stock AS (
-                SELECT lot.expiration_date,
-                    GREATEST(
-                        COALESCE((SELECT sum(quantity_milli) FROM inventory_movement WHERE lot_id = lot.id), 0)
-                        - COALESCE((SELECT sum(held.quantity_milli) FROM (
-                            SELECT quantity_milli FROM inventory_egais_write_off_claim WHERE lot_id = lot.id
-                            UNION ALL SELECT quantity_milli FROM inventory_marked_sale_lot WHERE lot_id = lot.id
-                            UNION ALL SELECT quantity_milli FROM inventory_marking_write_off_lot WHERE lot_id = lot.id
-                        ) AS held), 0), 0) AS quantity,
-                    -- EGAIS has mark holds by source receipt/line, not by current derived lot.
-                    -- Match the source-line lock in AddMovementAsync rather than guessing bottle allocation.
-                    EXISTS (
-                        SELECT 1 FROM inventory_egais_mark AS mark
-                        JOIN inventory_egais_reserved_mark AS claim ON claim.code = mark.code
-                        JOIN inventory_egais_sale_reservation AS active ON active.reservation_id = claim.reservation_id
-                        WHERE mark.receipt_id = lot.receipt_id AND mark.waybill_line = lot.egais_waybill_line
-                            AND active.expires_at > statement_timestamp()
-                    ) AS source_line_held
+                SELECT lot.expiration_date, {{ExpiryFreeQuantitySql}} AS quantity,
+                    {{ExpiryEgaisSourceHoldSql}} AS source_line_held
                 FROM selected AS lot
             )
             SELECT EXISTS (SELECT 1 FROM inventory_warehouse WHERE id = $1),

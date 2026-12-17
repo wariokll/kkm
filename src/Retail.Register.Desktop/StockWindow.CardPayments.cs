@@ -10,7 +10,7 @@ public partial class StockWindow
 
     private async void OnTakeCard(object? sender, RoutedEventArgs args)
     {
-        if (_usesPoscenter || _busy || !CanEditBasket || _session is not { } session || _cache is not { } cache
+        if (_usesPoscenter || _busy || LotPreviewBlocksPayment || !CanEditBasket || _session is not { } session || _cache is not { } cache
             || _basket is not { } basket || WarehousePicker.SelectedItem is not Warehouse warehouse
             || !await EnsureLocalRegisterAccessAsync(session))
         {

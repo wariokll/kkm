@@ -102,6 +102,9 @@
                     <Button x:Name="RemoveBasketLine" Grid.Column="2" Content="Убрать" IsEnabled="False"
                             Click="OnRemoveBasketLine" AutomationProperties.AutomationId="RemoveBasketLine" />
                   </Grid>
+                  <StackPanel Grid.Row="3" Spacing="4">
+                    <Button x:Name="LotPreviewAction" IsVisible="False" MinHeight="48" Click="OnOpenLotPreview"
+                            AutomationProperties.AutomationId="LotPreviewAction" HorizontalAlignment="Stretch" />
                   <Grid Grid.Row="3" ColumnDefinitions="*,*,*,*" ColumnSpacing="4">
                     <Grid.Styles>
                       <Style Selector="Button">
@@ -118,6 +121,7 @@
                             HorizontalContentAlignment="Center" Padding="5,3" Click="OnClearBasket" AutomationProperties.Name="Отменить чек"
                             AutomationProperties.AutomationId="ClearBasket" />
                   </Grid>
+                  </StackPanel>
                   <Border Grid.Row="4" x:Name="PaymentBar" Classes="paymentArea"
                           AutomationProperties.AutomationId="RegisterPaymentBar">
                     <Grid x:Name="PaymentLayout" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="6">

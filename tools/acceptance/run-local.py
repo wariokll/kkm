@@ -16,7 +16,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 SCENARIOS = (
-    "server", "inventory", "stock-expiry", "access", "audit", "directory", "catalog", "commercial",
+    "server", "inventory", "stock-expiry", "stock-expiry-lots", "access", "audit", "directory", "catalog", "commercial",
     "returns", "movements", "counts", "revaluation", "catalog-sync", "register-sales",
     "basket", "cash-sales", "card-crash", "integration-exchange", "marking-check", "marking-write-off",
     "marking-receipt", "egais-inbox", "egais-schedule",

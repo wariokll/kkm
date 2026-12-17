@@ -2,6 +2,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Grpc.Core;
 using Grpc.Net.Client;
 using Microsoft.Data.Sqlite;
@@ -20,7 +21,10 @@ public sealed partial class TouchTests
     [Fact]
     public Task CompactCashReturnRequiresManagerPinAndRestoresSingleStockUnit() => RunCompactCashRegister(returnItem: true);
 
-    private static Task RunCompactCashRegister(bool returnItem) => Run(async (data, input, token) =>
+    [Fact]
+    public Task CompactLotPreviewNeverAcceptsPayments() => RunCompactCashRegister(returnItem: false, previewLots: true);
+
+    private static Task RunCompactCashRegister(bool returnItem, bool previewLots = false) => Run(async (data, input, token) =>
     {
         Assert.Equal("disposable-loopback", Environment.GetEnvironmentVariable("KKM_PIN_UI_LIVE"));
         var port = int.Parse(Environment.GetEnvironmentVariable("JournalPort")!, CultureInfo.InvariantCulture);
@@ -28,7 +32,8 @@ public sealed partial class TouchTests
         using var settings = new FixtureSettings(
             ("RETAIL_SERVER_ADDRESS", endpoint.AbsoluteUri), ("RETAIL_KKT_DRIVER", "emulator"),
             ("RETAIL_REGISTER_CLIENT_CERTIFICATE_PATH", null), ("RETAIL_REGISTER_CLIENT_CERTIFICATE_PASSWORD", null),
-            ("RETAIL_SQLITE_KEY_FILE", null), ("RETAIL_UTM_CONNECTION", null), ("RETAIL_AGE_GROUPS", null));
+            ("RETAIL_SQLITE_KEY_FILE", null), ("RETAIL_UTM_CONNECTION", null), ("RETAIL_AGE_GROUPS", null),
+            ("RETAIL_REGISTER_LOT_PREVIEW_LAB", null));
         using var channel = GrpcChannel.ForAddress(endpoint);
         var accounts = new Accounts.AccountsClient(channel);
         var admin = await accounts.LoginAsync(new()
@@ -56,6 +61,7 @@ public sealed partial class TouchTests
             // Refuse to seed an existing retail dataset; the runner starts a fresh, isolated DB for this test.
             Assert.Empty((await stock.ListWarehousesAsync(new(), auth, cancellationToken: token)).Warehouses);
             var warehouse = Reference("Тестовый склад");
+            var other = previewLots ? Reference("Другой склад") : null;
             var product = Reference("Тестовый товар без маркировки");
             product.Barcode = barcode;
             var priceType = Reference("Тестовая розница");
@@ -65,6 +71,11 @@ public sealed partial class TouchTests
                 SourceId = NewId(), Treatment = VatTreatment.WithoutVat, EffectiveFrom = "2000-01-01"
             };
             await stock.AddWarehouseAsync(warehouse, auth, cancellationToken: token);
+            if (other is not null)
+            {
+                await stock.AddWarehouseAsync(other, auth, cancellationToken: token);
+                Environment.SetEnvironmentVariable("RETAIL_REGISTER_LOT_PREVIEW_LAB", $"{warehouse.Id}=scan,{other.Id}=manual");
+            }
             await stock.AddProductAsync(product, auth, cancellationToken: token);
             await commercial.AddPriceTypeAsync(priceType, auth, cancellationToken: token);
             await commercial.AddVatRateAsync(vat, auth, cancellationToken: token);
@@ -80,6 +91,12 @@ public sealed partial class TouchTests
                 DocumentId = supplyId, WarehouseId = warehouse.Id,
                 Lines = { new ReceiptLine { ProductId = product.Id, QuantityMilli = 3000, UnitCostKopecks = 340 } }
             }, auth, cancellationToken: token);
+            if (other is not null)
+                await stock.PostReceiptAsync(new()
+                {
+                    DocumentId = NewId(), WarehouseId = other.Id,
+                    Lines = { new ReceiptLine { ProductId = product.Id, QuantityMilli = 2500, UnitCostKopecks = 340 } }
+                }, auth, cancellationToken: token);
             var balance = new GetBalanceRequest { WarehouseId = warehouse.Id, ProductId = product.Id };
             Assert.Equal(3000, (await stock.GetBalanceAsync(balance, auth, cancellationToken: token)).QuantityMilli);
 
@@ -120,6 +137,12 @@ public sealed partial class TouchTests
                 Assert.Equal(800, window.ClientSize.Width);
                 Assert.Equal(600, window.ClientSize.Height);
                 Assert.Contains("эмулятор", Find<TextBlock>(window, "FiscalModeLabel").Text);
+                var warehouses = window.FindControl<ComboBox>("WarehousePicker")!;
+                if (other is not null)
+                {
+                    warehouses.SelectedItem = warehouses.Items.OfType<Warehouse>().Single(item => item.Id == warehouse.Id);
+                    await WaitForCashFixtureRefresh(window, token);
+                }
 
                 input.Tap(Find<TabItem>(window, "RegisterOperationsTab"));
                 await WaitFor(() => window.FindControl<Button>("OpenShiftButton")!.IsEffectivelyVisible, token);
@@ -140,6 +163,15 @@ public sealed partial class TouchTests
                     await WaitFor(() => Find<TextBox>(window, "AddQuantity").Text == "2", token);
                 }
                 Tap(window, input, "AddProduct");
+                if (other is not null)
+                {
+                    await WaitFor(() => basket.ItemCount == 1, token);
+                    await ExerciseLotPreview(window, input, cachePath, stock, auth, warehouse.Id, other.Id, product.Id, barcode, token);
+                    Tap(window, input, "SignOut");
+                    await WaitFor(() => pane.IsEffectivelyVisible && picker.IsEffectivelyEnabled && picker.ItemCount == 1, token);
+                    return;
+                }
+                Assert.False(window.FindControl<Button>("LotPreviewAction")!.IsVisible);
                 await WaitFor(() => basket.ItemCount == 1 && window.FindControl<Button>("TakeCash")!.IsEffectivelyEnabled, token);
                 var cashText = (cashKopecks / 100).ToString(CultureInfo.InvariantCulture);
                 await EnterFixtureNumber(window, input, "CashReceived", cashText, token);
@@ -185,6 +217,73 @@ public sealed partial class TouchTests
         }
         finally { await accounts.LogoutAsync(new(), auth, cancellationToken: token); }
     });
+
+    private static async Task ExerciseLotPreview(StockWindow window, TouchInput input, string cachePath,
+        Stock.StockClient stock, Metadata auth, string warehouse, string other, string product, string barcode, CancellationToken token)
+    {
+        var date = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var available = await stock.ListOrdinaryExpiryLotsAsync(new()
+        {
+            WarehouseId = warehouse, ProductId = product, OperationalDate = date, InteractionMode = LotExpiryInteractionMode.ManualSelection
+        }, auth, cancellationToken: token);
+        var scanLot = Assert.Single(available.Lots);
+        var otherStock = new GetBalanceRequest { WarehouseId = other, ProductId = product };
+        var otherLot = Assert.Single((await stock.GetBalanceAsync(otherStock, auth, cancellationToken: token)).Lots);
+        var action = window.FindControl<Button>("LotPreviewAction")!;
+        var cash = window.FindControl<Button>("TakeCash")!;
+        var card = window.FindControl<Button>("TakeCard")!;
+        Assert.False(cash.IsEffectivelyEnabled);
+        Assert.False(card.IsEffectivelyEnabled);
+        Tap(window, input, "LotPreviewAction");
+        var dialog = await CashFixtureDialog<Window>(window, token);
+        var scanner = Find<TextBox>(dialog, "LotCode");
+        input.Tap(scanner);
+        dialog.KeyTextInput(scanLot.LotCode);
+        Assert.Equal(scanLot.LotCode, scanner.Text);
+        Tap(dialog, input, "LotQuery");
+        await WaitFor(() => Find<Button>(dialog, "LotApply").IsEffectivelyEnabled, token);
+        Tap(dialog, input, "LotApply");
+        await WaitFor(() => action.Content?.ToString()?.Contains($"№{scanLot.LotId}", StringComparison.Ordinal) == true, token);
+        Assert.False(cash.IsEffectivelyEnabled);
+        Assert.False(card.IsEffectivelyEnabled);
+        Assert.Equal(0L, ReadCashSaleCount(cachePath));
+        await EnterFixtureNumber(window, input, "BasketQuantity", "2", token, clear: true);
+        await WaitFor(() => window.FindControl<TextBox>("BasketQuantity")!.Text == "2", token);
+        Assert.False(action.IsEnabled);
+        Tap(window, input, "SetBasketQuantity");
+        await WaitFor(() => action.IsEnabled && action.Content?.ToString()?.Contains("Сканировать", StringComparison.Ordinal) == true, token);
+        var clear = TapAndOpenConfirmation();
+        var confirmation = await clear;
+        Tap(confirmation, input, "ConfirmTouchAction");
+        var picker = window.FindControl<ComboBox>("WarehousePicker")!;
+        await WaitFor(() => picker.IsEffectivelyEnabled, token);
+        picker.SelectedItem = picker.Items.OfType<Warehouse>().Single(item => item.Id == other);
+        await WaitForCashFixtureRefresh(window, token);
+        await EnterFixtureNumber(window, input, "StockSearch", barcode, token);
+        await WaitFor(() => Find<TextBox>(window, "StockSearch").Text == barcode, token);
+        Tap(window, input, "AddProduct");
+        await WaitFor(() => action.IsEnabled && action.Content?.ToString()?.Contains("Выбрать", StringComparison.Ordinal) == true, token);
+        Tap(window, input, "LotPreviewAction");
+        dialog = await CashFixtureDialog<Window>(window, token);
+        Tap(dialog, input, "LotQuery");
+        var rows = Find<ListBox>(dialog, "LotCandidates");
+        await WaitFor(() => rows.ItemCount == 1, token);
+        Flush();
+        input.Tap(Assert.IsType<ListBoxItem>(rows.ContainerFromIndex(0)));
+        Tap(dialog, input, "LotApply");
+        await WaitFor(() => action.Content?.ToString()?.Contains($"№{otherLot.LotId}", StringComparison.Ordinal) == true, token);
+        Assert.False(cash.IsEffectivelyEnabled);
+        Assert.False(card.IsEffectivelyEnabled);
+        Assert.Equal(0L, ReadCashSaleCount(cachePath));
+        Assert.Equal(3000, (await stock.GetBalanceAsync(new() { WarehouseId = warehouse, ProductId = product }, auth, cancellationToken: token)).QuantityMilli);
+        Assert.Equal(2500, (await stock.GetBalanceAsync(otherStock, auth, cancellationToken: token)).QuantityMilli);
+
+        Task<Window> TapAndOpenConfirmation()
+        {
+            Tap(window, input, "ClearBasket");
+            return CashFixtureDialog<Window>(window, token);
+        }
+    }
 
     private static async Task ExerciseCashReturn(StockWindow window, TouchInput input, string data, string cachePath,
         CashReceipt paid, StockLot lot, GetBalanceRequest balance, Stock.StockClient stock, Metadata auth, User manager,

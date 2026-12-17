@@ -27,6 +27,8 @@ public partial class StockWindow : Window
     internal StockWindow(FiscalConfiguration fiscal)
     {
         InitializeComponent();
+        BasketQuantity.TextChanged += (_, _) => RefreshLotPreview();
+        WarehousePicker.SelectionChanged += (_, _) => { RefreshLotPreview(); UpdateCashControls(); };
         _usesPoscenter = fiscal.UsesPoscenter;
         _fiscalDevice = fiscal.Create(RegisterDataPath());
         if (_usesPoscenter)
