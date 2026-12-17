@@ -45,6 +45,7 @@ internal sealed partial class AccountStore(NpgsqlDataSource dataSource, IPasswor
         await InitializeRegisterOfflineAccessAsync(connection, transaction);
         await InitializeRegisterReceiptKeysAsync(connection, transaction);
         await InitializeRegisterPinAsync(connection, transaction, configuration);
+        await InitializeRegisterSessionCertificateAsync(connection, transaction);
 
         await using var admin = Command(connection, transaction,
             "SELECT EXISTS(SELECT 1 FROM access_user_role WHERE role = 'admin');");
@@ -76,7 +77,8 @@ internal sealed partial class AccountStore(NpgsqlDataSource dataSource, IPasswor
         return user;
     }
 
-    public async Task<Session?> LoginAsync(string login, string password, Guid? register, byte[] receiptPublicKey, CancellationToken token)
+    public async Task<Session?> LoginAsync(string login, string password, Guid? register, byte[] receiptPublicKey, CancellationToken token,
+        string? certificate = null)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var query = Command(connection, null, """
@@ -108,7 +110,7 @@ internal sealed partial class AccountStore(NpgsqlDataSource dataSource, IPasswor
         {
             await using var gate = Command(connection, transaction, LockRoleChanges);
             await gate.ExecuteNonQueryAsync(token);
-            offline = await IssueRegisterTicketAsync(connection, transaction, Guid.Parse(user.Id), registerId, token);
+            offline = await IssueRegisterTicketAsync(connection, transaction, Guid.Parse(user.Id), registerId, token, certificate);
             if (offline is not null && receiptPublicKey.Length != 0)
             {
                 offline.ReceiptKeyId = await AddRegisterReceiptKeyAsync(connection, transaction, Guid.Parse(user.Id),
@@ -116,20 +118,20 @@ internal sealed partial class AccountStore(NpgsqlDataSource dataSource, IPasswor
             }
         }
 
-        var session = await IssueSessionAsync(connection, transaction, user, "access.login", register, token);
+        var session = await IssueSessionAsync(connection, transaction, user, "access.login", register, token, certificate: certificate);
         session.OfflineTicket = offline;
         await transaction.CommitAsync(token);
         return session;
     }
 
-    public async Task<(User User, Guid? Register, bool IsPin)?> FindSessionAsync(string bearer, CancellationToken token)
+    public async Task<(User User, Guid? Register, bool IsPin, string? Certificate)?> FindSessionAsync(string bearer, CancellationToken token)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var query = Command(connection, null, """
             SELECT u.id, COALESCE(p.display_name, u.login),
                 ARRAY(SELECT role FROM access_user_role WHERE user_id = u.id
                     AND (s.pin_role IS NULL OR role = s.pin_role) ORDER BY role),
-                u.source_system, u.source_id, s.register_id, s.pin_role IS NOT NULL
+                u.source_system, u.source_id, s.register_id, s.pin_role IS NOT NULL, s.client_certificate_sha256
             FROM access_session AS s JOIN access_user AS u ON u.id = s.user_id
             LEFT JOIN access_register_pin AS p ON p.user_id = u.id AND s.pin_role IS NOT NULL
             WHERE s.token_hash = $1 AND s.expires_at > now()
@@ -142,7 +144,7 @@ internal sealed partial class AccountStore(NpgsqlDataSource dataSource, IPasswor
         var isPin = row.GetBoolean(6);
         var user = ReadUser(row);
         if (isPin) { user.SourceSystem = ""; user.SourceId = ""; }
-        return (user, row.IsDBNull(5) ? null : row.GetGuid(5), isPin);
+        return (user, row.IsDBNull(5) ? null : row.GetGuid(5), isPin, row.IsDBNull(7) ? null : row.GetString(7));
     }
 
     public async Task<User?> FindBySourceAsync(UserSource source, CancellationToken token)
@@ -339,16 +341,16 @@ internal sealed partial class AccountStore(NpgsqlDataSource dataSource, IPasswor
     private static byte[] TokenHash(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));
 
     private async Task<Session> IssueSessionAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, User user,
-        string action, Guid? register, CancellationToken token, string? pinRole = null)
+        string action, Guid? register, CancellationToken token, string? pinRole = null, string? certificate = null)
     {
         var bearer = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         var userId = Guid.Parse(user.Id);
         await using var issue = Command(connection, transaction, """
             WITH expired AS (DELETE FROM access_session WHERE expires_at <= now())
-            INSERT INTO access_session (token_hash, user_id, expires_at, register_id, pin_role)
+            INSERT INTO access_session (token_hash, user_id, expires_at, register_id, pin_role, client_certificate_sha256)
             VALUES ($1, $2, clock_timestamp() + CASE WHEN $4 = 'manager' THEN interval '2 minutes' ELSE interval '8 hours' END,
-                NULLIF($3, '')::uuid, NULLIF($4, ''));
-            """, TokenHash(bearer), userId, register?.ToString() ?? "", pinRole ?? "");
+                NULLIF($3, '')::uuid, NULLIF($4, ''), NULLIF($5, ''));
+            """, TokenHash(bearer), userId, register?.ToString() ?? "", pinRole ?? "", certificate ?? "");
         await issue.ExecuteNonQueryAsync(token);
         await audit.AppendAsync(transaction, userId, action, userId, token);
         return new Session { User = user, Token = bearer, SyncChecksumVersion = 1 };

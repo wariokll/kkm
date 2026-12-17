@@ -29,16 +29,16 @@ internal sealed partial class AccountStore
     }
 
     private static async Task<RegisterOfflineTicket?> IssueRegisterTicketAsync(NpgsqlConnection connection,
-        NpgsqlTransaction transaction, Guid user, Guid register, CancellationToken token)
+        NpgsqlTransaction transaction, Guid user, Guid register, CancellationToken token, string? certificate)
     {
         var secret = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         await using var issue = Command(connection, transaction, """
             WITH expired AS (DELETE FROM access_register_ticket WHERE expires_at <= now())
-            INSERT INTO access_register_ticket (token_hash, user_id, register_id, expires_at)
-            SELECT $1, $2, $3, now() + interval '8 hours'
+            INSERT INTO access_register_ticket (token_hash, user_id, register_id, expires_at, client_certificate_sha256)
+            SELECT $1, $2, $3, now() + interval '8 hours', NULLIF($4, '')
             WHERE EXISTS (SELECT 1 FROM access_user_role WHERE user_id = $2 AND role IN ('cashier', 'admin'))
             RETURNING expires_at;
-            """, TokenHash(secret), user, register);
+            """, TokenHash(secret), user, register, certificate ?? "");
         if (await issue.ExecuteScalarAsync(token) is not DateTime expiry)
         {
             return null;
@@ -53,7 +53,7 @@ internal sealed partial class AccountStore
         };
     }
 
-    public async Task<Session?> ResumeRegisterAsync(Guid register, string ticket, CancellationToken token)
+    public async Task<Session?> ResumeRegisterAsync(Guid register, string ticket, CancellationToken token, string? certificate)
     {
         await using var connection = await dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
@@ -64,8 +64,9 @@ internal sealed partial class AccountStore
                 u.source_system, u.source_id
             FROM access_register_ticket t JOIN access_user u ON t.user_id = u.id
             WHERE t.token_hash = $1 AND t.register_id = $2 AND t.expires_at > now()
+                AND t.client_certificate_sha256 IS NOT DISTINCT FROM NULLIF($3, '')
                 AND EXISTS (SELECT 1 FROM access_user_role WHERE user_id = u.id AND role IN ('cashier', 'admin'));
-            """, TokenHash(ticket), register);
+            """, TokenHash(ticket), register, certificate ?? "");
         User user;
         await using (var row = await lookup.ExecuteReaderAsync(token))
         {
@@ -77,7 +78,7 @@ internal sealed partial class AccountStore
             user = ReadUser(row);
         }
 
-        var session = await IssueSessionAsync(connection, transaction, user, "access.register_resumed", register, token);
+        var session = await IssueSessionAsync(connection, transaction, user, "access.register_resumed", register, token, certificate: certificate);
         await transaction.CommitAsync(token);
         return session;
     }

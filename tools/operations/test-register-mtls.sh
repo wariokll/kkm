@@ -3,10 +3,11 @@
 set +x
 set -euo pipefail
 umask 077
+export AVALONIA_TELEMETRY_OPTOUT=1 DOTNET_CLI_TELEMETRY_OPTOUT=1
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 server_dll="$PWD/src/Retail.Server/bin/Release/net10.0/Retail.Server.dll"
-if [[ $# -gt 1 || ( $# -eq 1 && $1 != --bind-pin ) ]]; then
-  printf 'Usage: %s [--bind-pin]\n' "$0" >&2
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --bind-pin && $1 != --bind-sessions ) ]]; then
+  printf 'Usage: %s [--bind-pin|--bind-sessions]\n' "$0" >&2
   exit 2
 fi
 bind_pin=${1:-}
@@ -20,9 +21,15 @@ case "$(uname -m)" in
   aarch64) rid=linux-arm64 ;;
   *) printf 'Use Linux x64 or arm64 for the smoke.\n' >&2; exit 1 ;;
 esac
-dotnet build src/Retail.Server -c Release -m:1 -p:UseSharedCompilation=false
+artifact_args=()
+if [[ -n ${KKM_MTLS_SMOKE_ARTIFACTS_ROOT:-} ]]; then
+  artifact_root=$(realpath -m -- "$KKM_MTLS_SMOKE_ARTIFACTS_ROOT")
+  artifact_args=(--artifacts-path "$artifact_root")
+  server_dll="$artifact_root/bin/Retail.Server/release/Retail.Server.dll"
+fi
+dotnet build src/Retail.Server -c Release -m:1 -p:UseSharedCompilation=false "${artifact_args[@]}"
 dotnet build tests/Retail.Register.Desktop.Tests -c Release -m:1 -p:UseSharedCompilation=false \
-  -r "$rid" --self-contained false -p:RegisterPinLive=true
+  -r "$rid" --self-contained false -p:RegisterPinLive=true "${artifact_args[@]}"
 
 work=$(mktemp -d)
 server_pid=
@@ -105,6 +112,11 @@ if [[ -n "$bind_pin" ]]; then
   export KKM_PIN_UI_MTLS_BLOCKED_REGISTER_ID=5e42ff20-212d-4ad3-baf2-1797c91e7cfb
   export KKM_PIN_UI_MTLS_RENEWAL_PATH="$work/renewal.pfx" KKM_PIN_UI_MTLS_SECOND_PATH="$work/second.pfx"
   export RetailRegisterTls__BindPinToRegister=true
+  if [[ "$bind_pin" == --bind-sessions ]]; then
+    export RetailRegisterTls__BindRegisterSessionsToCertificate=true
+    export KKM_PIN_UI_MTLS_SESSION_BINDING=true
+    export KKM_PIN_UI_MTLS_SAVE_BOUND_FIXTURE="$work/strict-session-fixture"
+  fi
   export RetailRegisterTls__PinBindings__0__RegisterId="$KKM_PIN_UI_MTLS_BOUND_REGISTER_ID"
   export RetailRegisterTls__PinBindings__0__ClientSha256__0="$(fingerprint allowed)"
   export RetailRegisterTls__PinBindings__0__ClientSha256__1="$(fingerprint renewal)"
@@ -144,12 +156,22 @@ run_smoke() {
   SSL_CERT_FILE="$work/root.crt" KKM_PIN_UI_LIVE=disposable-loopback KKM_PIN_UI_MTLS_PORT="$RetailRegisterTls__Port" \
     RETAIL_REGISTER_CLIENT_CERTIFICATE_PATH="$work/$1.pfx" RETAIL_REGISTER_CLIENT_CERTIFICATE_PASSWORD="$KKM_FIXTURE_PFX_PASSWORD" \
     KKM_PIN_UI_MTLS_UNLISTED_CERTIFICATE_PATH="$work/unlisted.pfx" \
-    dotnet test tests/Retail.Register.Desktop.Tests -c Release -r "$rid" --no-build -p:RegisterPinLive=true \
+    dotnet test tests/Retail.Register.Desktop.Tests -c Release -r "$rid" --no-build -p:RegisterPinLive=true "${artifact_args[@]}" \
       --filter 'FullyQualifiedName~LocalPinLoginAndManagerConfirmation'
 }
 
 start_server
 run_smoke allowed
+if [[ "$bind_pin" == --bind-sessions ]]; then
+  printf '\nChecking that disabling the optional flag does not unbind already issued sessions or tickets.\n'
+  stop_server
+  unset RetailRegisterTls__BindRegisterSessionsToCertificate KKM_PIN_UI_MTLS_SESSION_BINDING KKM_PIN_UI_MTLS_SAVE_BOUND_FIXTURE
+  export KKM_PIN_UI_MTLS_BOUND_DOWNGRADE_FIXTURE="$work/strict-session-fixture"
+  start_server
+  run_smoke allowed
+  unset KKM_PIN_UI_MTLS_BOUND_DOWNGRADE_FIXTURE
+  export RetailRegisterTls__BindRegisterSessionsToCertificate=true
+fi
 if [[ -n "$bind_pin" ]]; then
   printf '\nRestarting on the same PostgreSQL database after removing only the old fingerprint.\n'
   stop_server

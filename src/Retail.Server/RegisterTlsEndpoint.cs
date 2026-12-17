@@ -18,6 +18,9 @@ internal sealed class RegisterTlsEndpoint(IPAddress address, int port, X509Certi
     {
         var section = configuration.GetSection("RetailRegisterTls");
         var bindPin = section.GetValue("BindPinToRegister", false);
+        var bindSessions = section.GetValue("BindRegisterSessionsToCertificate", false);
+        if (bindSessions && !bindPin)
+            throw new InvalidOperationException("RetailRegisterTls:BindRegisterSessionsToCertificate requires BindPinToRegister.");
         var pinBindings = section.GetSection("PinBindings").GetChildren().ToArray();
         if (!bindPin && pinBindings.Length != 0)
             throw new InvalidOperationException("RetailRegisterTls:PinBindings requires BindPinToRegister.");
@@ -80,7 +83,7 @@ internal sealed class RegisterTlsEndpoint(IPAddress address, int port, X509Certi
             if (!certificate.HasPrivateKey || !TlsCertificateUsage.IsCurrentLeafFor(certificate, TlsCertificateUsage.ServerAuth))
                 throw new InvalidOperationException("RetailRegisterTls requires a current server TLS leaf certificate with a private key.");
             return new RegisterTlsEndpoint(address, port, certificate, new(fingerprints, StringComparer.OrdinalIgnoreCase),
-                bindPin ? new RegisterPinCertificatePolicy(address, port, registersByFingerprint, boundRegisters) : RegisterPinCertificatePolicy.Disabled);
+                bindPin ? new RegisterPinCertificatePolicy(address, port, registersByFingerprint, boundRegisters, bindSessions) : RegisterPinCertificatePolicy.Disabled);
         }
         catch
         {

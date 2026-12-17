@@ -29,8 +29,9 @@ internal sealed partial class AccountService(AccountStore accounts, RegisterPinC
             throw new RpcException(new Status(StatusCode.InvalidArgument, "Provide a P-256 receipt public key for the register."));
         }
 
+        var proof = register is { } scope ? pinCertificatePolicy.RequireSessionProof(context.GetHttpContext(), scope) : null;
         var result = IsLogin(login) && request.Password.Length <= 128
-            ? await accounts.LoginAsync(login, request.Password, register, publicKey.ToByteArray(), context.CancellationToken)
+            ? await accounts.LoginAsync(login, request.Password, register, publicKey.ToByteArray(), context.CancellationToken, proof)
             : null;
         return result ?? throw new RpcException(new Status(StatusCode.Unauthenticated, "Invalid login or password."));
     }
@@ -57,10 +58,13 @@ internal sealed partial class AccountService(AccountStore accounts, RegisterPinC
     [AllowAnonymous]
     public override async Task<Session> ResumeRegisterSession(ResumeRegisterSessionRequest request, ServerCallContext context)
     {
-        var result = Guid.TryParseExact(request.RegisterId, "D", out var register)
-            && request.Token.Length == 64 && request.Token.All(char.IsAsciiHexDigit)
-            ? await accounts.ResumeRegisterAsync(register, request.Token, context.CancellationToken)
-            : null;
+        Session? result = null;
+        if (Guid.TryParseExact(request.RegisterId, "D", out var register) && register != Guid.Empty
+            && request.Token.Length == 64 && request.Token.All(char.IsAsciiHexDigit))
+        {
+            var proof = pinCertificatePolicy.RequireSessionProof(context.GetHttpContext(), register);
+            result = await accounts.ResumeRegisterAsync(register, request.Token, context.CancellationToken, proof);
+        }
         return result ?? throw new RpcException(new Status(StatusCode.Unauthenticated, "The offline register ticket is invalid or expired."));
     }
 

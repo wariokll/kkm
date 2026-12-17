@@ -78,7 +78,7 @@ internal sealed partial class AccountStore
     }
 
     public async Task<Session> RegisterPinLoginAsync(Guid register, string key, Guid id, string pin, bool manager,
-        byte[] receiptPublicKey, CancellationToken token)
+        byte[] receiptPublicKey, CancellationToken token, string? certificate)
     {
         _ = RegisterPinPepper;
         await using var connection = await dataSource.OpenConnectionAsync(token);
@@ -136,7 +136,7 @@ internal sealed partial class AccountStore
 
         var role = manager ? "manager" : "cashier";
         var user = new User { Id = id.ToString(), Login = display!, Roles = { role } };
-        var session = await IssueSessionAsync(connection, tx, user, "access.register_pin_login", register, token, role);
+        var session = await IssueSessionAsync(connection, tx, user, "access.register_pin_login", register, token, role, certificate);
         if (!manager && receiptPublicKey.Length != 0)
             session.RegisterReceiptKeyId = await AddRegisterReceiptKeyAsync(connection, tx, id, register, receiptPublicKey, token, pin: true);
         await tx.CommitAsync(token);

@@ -42,6 +42,12 @@ public sealed partial class TouchTests
         var warehouse = new Stock.StockClient(channel);
         Assert.Empty((await warehouse.ListWarehousesAsync(new(), auth, cancellationToken: token)).Warehouses);
         var boundId = Environment.GetEnvironmentVariable("KKM_PIN_UI_MTLS_BOUND_REGISTER_ID");
+        if (Environment.GetEnvironmentVariable("KKM_PIN_UI_MTLS_BOUND_DOWNGRADE_FIXTURE") is { } downgrade)
+        {
+            await CheckRegisterBindingDowngradeAsync(endpoint, adminEndpoint, downgrade, token);
+            await accounts.LogoutAsync(new(), auth, cancellationToken: token);
+            return;
+        }
         if (Environment.GetEnvironmentVariable("KKM_PIN_UI_MTLS_RETIRED_PATH") is not null)
         {
             try
@@ -114,6 +120,8 @@ public sealed partial class TouchTests
             await CheckBoundPinAsync(endpoint, adminEndpoint, (register, terminal.TerminalKey), (other, otherTerminal.TerminalKey),
                 (legacy, legacyTerminal.TerminalKey), (blocked, blockedTerminal.TerminalKey), (cashier.Id, cashierPin),
                 (manager.Id, managerPin), token);
+            await CheckIssuedRegisterSessionsAsync(endpoint, adminEndpoint, register, other, legacy,
+                terminal.TerminalKey, cashier.Id, cashierPin, manager.Id, managerPin, token);
         }
 
         var window = new StockWindow { Width = 800, Height = 600 };

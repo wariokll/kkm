@@ -18,13 +18,13 @@ internal sealed partial class AccountService
     public override Task<Session> RegisterPinLogin(RegisterPinLoginRequest request, ServerCallContext context)
     {
         var register = ParseTerminal(request.RegisterId, request.TerminalKey);
-        pinCertificatePolicy.Require(context.GetHttpContext(), register);
+        var proof = pinCertificatePolicy.Require(context.GetHttpContext(), register);
         var employee = ParseUuid(request.UserId);
         var publicKey = request.RegisterReceiptPublicKey;
         if (!IsPin(request.Pin) || publicKey.Length != 0 && (request.Manager || !IsRegisterPublicKey(publicKey.Span)))
             throw InvalidPin();
         return accounts.RegisterPinLoginAsync(register, request.TerminalKey, employee, request.Pin, request.Manager,
-            publicKey.ToByteArray(), context.CancellationToken);
+            publicKey.ToByteArray(), context.CancellationToken, proof);
     }
 
     [Authorize(Roles = "admin")]

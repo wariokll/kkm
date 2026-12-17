@@ -8,7 +8,7 @@ using Retail.Inventory;
 namespace Retail.Server.Access;
 
 internal sealed class RetailTokenHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger,
-    UrlEncoder encoder, AccountStore accounts) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    UrlEncoder encoder, AccountStore accounts, RegisterPinCertificatePolicy certificatePolicy) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     public const string SchemeName = "RetailSession";
 
@@ -24,6 +24,9 @@ internal sealed class RetailTokenHandler(IOptionsMonitor<AuthenticationSchemeOpt
         {
             return AuthenticateResult.Fail("The session is invalid or expired.");
         }
+
+        if (!certificatePolicy.AcceptSession(Context, session.Register, session.Certificate))
+            return AuthenticateResult.Fail("The register session requires its enrolled client certificate.");
 
         var user = session.User;
         var claims = new List<Claim>
