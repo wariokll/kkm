@@ -7,6 +7,12 @@ using Retail.Prototype.V1;
 using Retail.Register;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+if (args is ["pilot-shift-evidence-fixture", var fixture])
+{
+    await PilotShiftEvidenceFixture.CreateAsync(fixture);
+    return 0;
+}
+
 if (args is ["register", var folder, var scanCount] && PositiveNumber(scanCount, out var scans))
 {
     RegisterDatabase.ConfigureFromEnvironment();
