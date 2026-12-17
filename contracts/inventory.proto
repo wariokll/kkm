@@ -38,6 +38,8 @@ service Stock {
   rpc PostCustomerReturn(PostStockReturnRequest) returns (DocumentReply);
   rpc PostSupplierReturn(PostStockReturnRequest) returns (DocumentReply);
   rpc PostWriteOff(PostWriteOffRequest) returns (DocumentReply);
+  rpc CheckLotWriteOffRecovery(CheckLotWriteOffRecoveryRequest) returns (LotWriteOffRecoveryReply);
+  rpc PostRecoverableLotWriteOff(RecoverableLotWriteOffRequest) returns (LotWriteOffRecoveryReply);
   rpc PostTransfer(PostTransferRequest) returns (DocumentReply);
   rpc GetInventorySnapshot(GetBalanceRequest) returns (InventorySnapshot);
   rpc PostInventoryCount(PostInventoryCountRequest) returns (DocumentReply);
@@ -853,6 +855,43 @@ message PostWriteOffRequest {
   string warehouse_id = 2;
   repeated StockMovementLine lines = 3;
   string reason = 4;
+}
+
+// Empty request reads the current warehouse database identity without touching a document.
+message CheckLotWriteOffRecoveryRequest {
+  string document_id = 1;
+  bytes exact_request_sha256 = 2;
+  string expected_inventory_epoch = 3;
+}
+
+message RecoverableLotWriteOffRequest {
+  // A non-UUID discriminator prevents replay through the legacy stock write-off RPC.
+  string format = 1;
+  string inventory_epoch = 2;
+  string uninterrupted_instance = 3;
+  string employee_id = 4;
+  bytes write_off = 5;
+  string lot_code = 6;
+}
+
+enum LotWriteOffRecoveryOutcome {
+  LOT_WRITE_OFF_RECOVERY_OUTCOME_UNSPECIFIED = 0;
+  LOT_WRITE_OFF_RECOVERY_OUTCOME_MISSING = 1;
+  LOT_WRITE_OFF_RECOVERY_OUTCOME_POSTED = 2;
+  LOT_WRITE_OFF_RECOVERY_OUTCOME_REVERSED = 3;
+  LOT_WRITE_OFF_RECOVERY_OUTCOME_CONFLICT = 4;
+  LOT_WRITE_OFF_RECOVERY_OUTCOME_REJECTED_WITHOUT_COMMIT = 5;
+}
+
+message LotWriteOffRecoveryReply {
+  string inventory_epoch = 1;
+  string uninterrupted_instance = 2;
+  string employee_id = 3;
+  string document_id = 4;
+  bytes exact_request_sha256 = 5;
+  LotWriteOffRecoveryOutcome outcome = 6;
+  bool duplicate = 7;
+  bool may_retry_exact_request = 8;
 }
 
 message PostTransferRequest {

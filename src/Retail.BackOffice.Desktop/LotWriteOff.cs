@@ -54,4 +54,4 @@ internal sealed record LotWriteOffRequest(LotWriteOffTarget Target, string Id, l
     };
 }
 
-internal sealed record LotWriteOffResult(LotWriteOffRequest? Pending, DocumentReply? Confirmed, bool Conflict = false);
+internal sealed record LotWriteOffResult(LotWriteOffRequest? Pending, DocumentReply? Confirmed, bool Conflict = false, bool Reversed = false);

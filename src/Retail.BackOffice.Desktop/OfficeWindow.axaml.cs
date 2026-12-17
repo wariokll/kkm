@@ -22,11 +22,13 @@ public partial class OfficeWindow : Window
     private string Location => (Warehouse.SelectedItem as Choice<string>)?.Value ?? throw new FormatException("Выберите склад.");
     private Operation ActionKind => (Operation)Kind.SelectedIndex;
 
-    public OfficeWindow() : this(server => new OfficeClient(server)) { }
+    public OfficeWindow() : this(server => new OfficeClient(server), recoveryDirectory: Environment.GetEnvironmentVariable(LotWriteOffRecoveryStore.Setting)) { }
 
-    internal OfficeWindow(Func<string, OfficeClient> createClient,Func<string,Task<LotLabelDestination?>>? pickLotLabel = null)
+    internal OfficeWindow(Func<string, OfficeClient> createClient,Func<string,Task<LotLabelDestination?>>? pickLotLabel = null,
+        string? recoveryDirectory = null)
     {
         this.createClient = createClient;
+        this.recoveryDirectory = recoveryDirectory;
         this.pickLotLabel = pickLotLabel ?? PickLotLabelAsync;
         InitializeComponent();
         Lots.SelectionChanged += (_, _) => UpdateLotWriteOffAction();
@@ -142,6 +144,7 @@ public partial class OfficeWindow : Window
             LabelPrice.ItemsSource = PriceType.ItemsSource = prices.PriceTypes.Select(p => new Choice<string>(p.Id, p.Name)).ToArray();
             if (prices.PriceTypes.Count == 1) LabelPrice.SelectedIndex = PriceType.SelectedIndex = 0;
             var roles = Api.Rights;
+            DetectLotWriteOffRecovery();
             Operations.IsVisible = roles.Clerk;
             UpdateLotWriteOffAction();
             RegisterAccessPage.IsVisible = Api.CanManageRegisterAccess;
@@ -171,6 +174,7 @@ public partial class OfficeWindow : Window
     {
         var old = session;
         session = null;
+        recoveryAwaiting = false;
         UpdateLotWriteOffAction();
         LoginPanel.IsVisible = true;
         Desk.IsVisible = false;
@@ -251,6 +255,7 @@ public partial class OfficeWindow : Window
     private void Post(object? sender, RoutedEventArgs e) => Run(async () =>
     {
         if (draft == null || draft.Input != CurrentInput()) throw new FormatException("Повторите проверку.");
+        using var writeOffGate = draft.Input.Kind == Operation.WriteOff ? GuardNewFifoWriteOff() : null;
         DocumentId.Text = draft.Id;
         var reply = await Api.PostAsync(draft);
         ResetPreview();

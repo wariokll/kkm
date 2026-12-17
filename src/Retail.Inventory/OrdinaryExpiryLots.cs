@@ -96,6 +96,14 @@ internal readonly record struct OrdinaryExpiryLotCode(Guid Stamp, long LotId)
 
 internal sealed partial class PostgresInventory
 {
+    private const string OrdinaryLotBirthSql = """
+        CASE WHEN lot.transferred_from_lot_id IS NULL THEN lot.receipt_id ELSE (
+            SELECT CASE WHEN count(*) = 1 THEN min(m.document_id::text)::uuid END
+            FROM inventory_movement AS m JOIN inventory_document AS d ON d.id = m.document_id
+            WHERE m.lot_id = lot.id AND m.quantity_milli > 0 AND d.kind = 'transfer'
+        ) END
+        """;
+
     public async Task<ListOrdinaryExpiryLotsReply> ListOrdinaryExpiryLotsAsync(Guid warehouse, Guid product,
         DateOnly operationalDate, long after, int pageSize, CancellationToken token)
     {
@@ -157,11 +165,7 @@ internal sealed partial class PostgresInventory
                 FROM inventory_lot AS lot
                 CROSS JOIN LATERAL (SELECT {{ExpiryFreeQuantitySql}} AS free_quantity) AS balance
                 CROSS JOIN LATERAL (
-                    SELECT CASE WHEN lot.transferred_from_lot_id IS NULL THEN lot.receipt_id ELSE (
-                        SELECT CASE WHEN count(*) = 1 THEN min(m.document_id::text)::uuid END
-                        FROM inventory_movement AS m JOIN inventory_document AS d ON d.id = m.document_id
-                        WHERE m.lot_id = lot.id AND m.quantity_milli > 0 AND d.kind = 'transfer'
-                    ) END AS document_id
+                    SELECT {{OrdinaryLotBirthSql}} AS document_id
                 ) AS birth
                 WHERE scope.warehouse_found AND scope.ordinary_product
                     AND lot.warehouse_id = $1 AND lot.product_id = $2 AND lot.id > $3

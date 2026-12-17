@@ -27,28 +27,32 @@ internal sealed partial class PostgresInventory
 
     public Task<DocumentReply> PostWriteOffAsync(Guid actor, Guid id, Guid warehouse, MovementLine[] lines,
         byte[] request, CancellationToken token) =>
-        PostAsync(actor, id, "write_off", request, null, null, async transaction =>
+        PostAsync(actor, id, "write_off", request, null, null,
+            transaction => ApplyOrdinaryWriteOffAsync(transaction, id, warehouse, lines, token), token);
+
+    private static async Task ApplyOrdinaryWriteOffAsync(NpgsqlTransaction transaction, Guid id, Guid warehouse,
+        MovementLine[] lines, CancellationToken token)
+    {
+        await using var marking = Command(transaction, """
+            SELECT 1 FROM inventory_product WHERE id = ANY($1) AND marking_group_id > 0;
+            """, (object)lines.Select(line => line.Item.Product).Distinct().ToArray());
+        if (await marking.ExecuteScalarAsync(token) is not null)
         {
-            await using var marking = Command(transaction, """
-                SELECT 1 FROM inventory_product WHERE id = ANY($1) AND marking_group_id > 0;
-                """, (object)lines.Select(line => line.Item.Product).Distinct().ToArray());
-            if (await marking.ExecuteScalarAsync(token) is not null)
-            {
-                throw Failure(StatusCode.FailedPrecondition, "A marked product requires a GIS MT write-off.");
-            }
-            var allocations = await AllocateStockAsync(transaction, warehouse, lines, token);
-            await using var regulated = Command(transaction, """
-                SELECT 1 FROM inventory_lot WHERE id = ANY($1) AND egais_registration_id IS NOT NULL LIMIT 1;
-                """, allocations.Select(item => item.Lot).ToArray());
-            if (await regulated.ExecuteScalarAsync(token) is not null)
-            {
-                throw Failure(StatusCode.FailedPrecondition, "A lot registered in EGAIS requires an EGAIS write-off act.");
-            }
-            foreach (var allocation in allocations)
-            {
-                await AddMovementAsync(transaction, id, allocation.Lot, -allocation.Quantity, token);
-            }
-        }, token);
+            throw Failure(StatusCode.FailedPrecondition, "A marked product requires a GIS MT write-off.");
+        }
+        var allocations = await AllocateStockAsync(transaction, warehouse, lines, token);
+        await using var regulated = Command(transaction, """
+            SELECT 1 FROM inventory_lot WHERE id = ANY($1) AND egais_registration_id IS NOT NULL LIMIT 1;
+            """, allocations.Select(item => item.Lot).ToArray());
+        if (await regulated.ExecuteScalarAsync(token) is not null)
+        {
+            throw Failure(StatusCode.FailedPrecondition, "A lot registered in EGAIS requires an EGAIS write-off act.");
+        }
+        foreach (var allocation in allocations)
+        {
+            await AddMovementAsync(transaction, id, allocation.Lot, -allocation.Quantity, token);
+        }
+    }
 
     public Task<DocumentReply> PostTransferAsync(Guid actor, Guid id, Guid source, Guid destination,
         MovementLine[] lines, byte[] request, CancellationToken token) =>
