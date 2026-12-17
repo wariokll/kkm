@@ -1,0 +1,73 @@
+syntax = "proto3";
+
+package retail.exactlot.fixture.v1;
+option csharp_namespace = "Retail.ExactLot.Fixture.V1";
+
+// Disposable fixtures only. No fallback to a legacy RPC.
+service ExactLot {
+  rpc Capability (CapabilityRequest) returns (CapabilityReply);
+  rpc Prepare (PrepareRequest) returns (SaleQuote);
+  rpc Begin (ClaimRequest) returns (SaleQuote);
+  rpc CancelBeforeBegin (ClaimRequest) returns (SaleQuote);
+  rpc CommitEmulated (ClaimRequest) returns (SaleQuote);
+}
+
+message CapabilityRequest {}
+message CapabilityReply {
+  string version = 1;
+  bool synthetic_only = 2;
+  string warehouse_id = 3;
+  string register_id = 4;
+  string cashier_id = 5;
+  string price_type_id = 6;
+}
+
+message PrepareRequest {
+  string receipt_id = 1;
+  string warehouse_id = 2;
+  string register_id = 3;
+  repeated SelectedLot lines = 4;
+}
+
+message SelectedLot {
+  string product_id = 1;
+  int64 lot_id = 2;
+  int64 quantity_milli = 3;
+}
+
+message ClaimRequest {
+  string receipt_id = 1;
+  bytes claim = 2;
+}
+
+enum SaleState {
+  SALE_STATE_UNSPECIFIED = 0;
+  SALE_STATE_PREPARED = 1;
+  SALE_STATE_BEGUN = 2;
+  SALE_STATE_CANCELLED = 3;
+  SALE_STATE_COMMITTED_EMULATED = 4;
+}
+
+message QuotedLot {
+  SelectedLot selection = 1;
+  string price_id = 2;
+  string vat_rate_id = 3;
+  int64 unit_amount_kopecks = 4;
+  string vat_code = 5;
+  int32 vat_rate_basis_points = 6;
+  bool price_includes_vat = 7;
+  int64 total_kopecks = 8;
+  int64 vat_kopecks = 9;
+}
+
+message SaleQuote {
+  string receipt_id = 1;
+  bytes claim = 2;
+  SaleState state = 3;
+  repeated QuotedLot lines = 4;
+  int64 total_kopecks = 5;
+  string warehouse_local_date = 6;
+  string cashier_id = 7;
+  string register_id = 8;
+  string warehouse_id = 9;
+}

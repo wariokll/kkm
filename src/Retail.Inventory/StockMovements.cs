@@ -72,7 +72,7 @@ internal sealed partial class PostgresInventory
             }
         }, token);
 
-    private static async Task<List<StockAllocation>> AllocateStockAsync(NpgsqlTransaction transaction, Guid warehouse,
+    internal static async Task<List<StockAllocation>> AllocateStockAsync(NpgsqlTransaction transaction, Guid warehouse,
         MovementLine[] lines, CancellationToken token, bool trackedMarkingLots = false)
     {
         var items = lines.Select(line => line.Item).ToArray();
@@ -156,5 +156,5 @@ internal sealed partial class PostgresInventory
 
     private sealed record AvailableLot(Guid Product, long Id, long Quantity);
 
-    private sealed record StockAllocation(long Lot, long Quantity);
+    internal sealed record StockAllocation(long Lot, long Quantity);
 }

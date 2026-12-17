@@ -243,10 +243,7 @@ internal sealed partial class PostgresInventory
         return new AddReferenceReply { Id = id.ToString(), Duplicate = true };
     }, token);
 
-    public async Task<GetProductPriceReply> GetProductPriceAsync(Guid product, Guid priceType, DateOnly asOf,
-        CancellationToken token)
-    {
-        await using var query = _dataSource.CreateCommand($"""
+    internal static readonly string EffectiveProductPriceWithVatSql = $"""
             WITH price AS (
                 {EffectivePriceSql}
             )
@@ -258,7 +255,12 @@ internal sealed partial class PostgresInventory
                 SELECT * FROM inventory_vat_rate WHERE code = p.vat_code AND effective_from <= $3
                 ORDER BY effective_from DESC LIMIT 1
             ) AS r ON true;
-            """);
+            """;
+
+    public async Task<GetProductPriceReply> GetProductPriceAsync(Guid product, Guid priceType, DateOnly asOf,
+        CancellationToken token)
+    {
+        await using var query = _dataSource.CreateCommand(EffectiveProductPriceWithVatSql);
         query.Parameters.Add(new NpgsqlParameter { Value = product });
         query.Parameters.Add(new NpgsqlParameter { Value = priceType });
         query.Parameters.Add(new NpgsqlParameter { Value = asOf });

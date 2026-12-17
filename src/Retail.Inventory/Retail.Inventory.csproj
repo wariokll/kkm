@@ -6,6 +6,7 @@
     <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
     <PackageReference Include="Npgsql" />
     <ProjectReference Include="../Retail.Audit/Retail.Audit.csproj" />
+    <InternalsVisibleTo Include="Retail.ExactLot.FixtureHost" />
     <Protobuf Include="../../contracts/inventory.proto" GrpcServices="Server" />
     <Protobuf Include="../../contracts/reception.proto" GrpcServices="Server" />
     <Compile Include="../Shared/RegisterLinePricing.cs" Link="RegisterLinePricing.cs" />

@@ -219,7 +219,7 @@ internal sealed partial class PostgresInventory(NpgsqlDataSource dataSource, Pos
         WriteAsync(transaction => PostInTransactionAsync(transaction, actor, id, kind, request, reverses,
             counterparty, apply, token, returnOf), token);
 
-    private async Task<DocumentReply> PostInTransactionAsync(NpgsqlTransaction transaction, Guid actor, Guid id,
+    internal async Task<DocumentReply> PostInTransactionAsync(NpgsqlTransaction transaction, Guid actor, Guid id,
         string kind, byte[] request, Guid? reverses, Guid? counterparty, Func<NpgsqlTransaction, Task> apply,
         CancellationToken token, Guid? returnOf = null, bool egaisWriteOff = false, bool markedSale = false, bool markedReturn = false,
         bool markingWriteOff = false)
@@ -362,7 +362,7 @@ internal sealed partial class PostgresInventory(NpgsqlDataSource dataSource, Pos
         return result;
     }
 
-    private static async Task AddMovementAsync(NpgsqlTransaction transaction, Guid document, long lot, long quantity,
+    internal static async Task AddMovementAsync(NpgsqlTransaction transaction, Guid document, long lot, long quantity,
         CancellationToken token, bool identifiedEgaisSale = false, bool identifiedMarking = false)
     {
         await using var insert = Command(transaction, """
@@ -403,7 +403,7 @@ internal sealed partial class PostgresInventory(NpgsqlDataSource dataSource, Pos
         return (long)(await insert.ExecuteScalarAsync(token))!;
     }
 
-    private async Task<T> WriteAsync<T>(Func<NpgsqlTransaction, Task<T>> write, CancellationToken token)
+    internal async Task<T> WriteAsync<T>(Func<NpgsqlTransaction, Task<T>> write, CancellationToken token)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
@@ -414,7 +414,7 @@ internal sealed partial class PostgresInventory(NpgsqlDataSource dataSource, Pos
         return result;
     }
 
-    private static NpgsqlCommand Command(NpgsqlTransaction transaction, string sql, params object[] values)
+    internal static NpgsqlCommand Command(NpgsqlTransaction transaction, string sql, params object[] values)
     {
         var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
         foreach (var value in values)
