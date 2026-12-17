@@ -325,6 +325,15 @@ app_sql retail_smoke -c "DELETE FROM inventory_schema WHERE version = $future" >
 health_is ready 200 Healthy || fail 'readiness did not recover on the supported schema'
 printf 'PASS empty DB, 35 -> %d, %d -> %d with preserved warehouse; ready 200 -> 503 -> 200 on schema %d -> %d -> %d\n' \
     "$current" "$previous" "$current" "$current" "$future" "$current"
+if [[ -n "$touch_tests" ]]; then
+    # The migration fixture is no longer needed. Remove only the row proved above
+    # from this private database so the checkout test still verifies first use.
+    [[ $(app_sql retail_smoke -c "WITH removed AS (
+        DELETE FROM inventory_warehouse WHERE id = '$warehouse_id'
+          AND source_system = 'schema_smoke' AND source_id = 'existing-row'
+        RETURNING id) SELECT count(*) FROM removed") == 1 ]] ||
+        fail 'could not isolate migration warehouse from the checkout fixture'
+fi
 unset db_password
 printf 'PASS PostgreSQL 17: restricted application role initialized audit, access and inventory schema\n'
 printf 'PASS HTTP/2: live=200 ready=200\n'
