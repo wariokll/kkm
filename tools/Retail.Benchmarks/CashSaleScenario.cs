@@ -1,9 +1,11 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using Google.Protobuf;
 using Grpc.Core;
 using Grpc.Net.Client;
 using Microsoft.Data.Sqlite;
+using Npgsql;
 using Retail.Access.V1;
 using Retail.Audit.V1;
 using Retail.Inventory.V1;
@@ -13,7 +15,7 @@ internal static class CashSaleScenario
 {
     private const int InterruptedExitCode = 73;
 
-    public static async Task RunAsync(Uri address)
+    public static async Task RunAsync(Uri address, string? reportDll = null)
     {
         using var limit = ScenarioBudget.Start(60);
         var token = limit.Token;
@@ -85,6 +87,12 @@ internal static class CashSaleScenario
         differentCard.Id = NewId();
         await ExpectRpcErrorAsync(loyalty.EnrollBonusCardAsync(differentCard, cancellationToken: token).ResponseAsync, StatusCode.AlreadyExists);
         await ReplenishAsync(4000);
+
+        if (reportDll is not null)
+        {
+            await CheckWeightedReturnReportsAsync(reportDll);
+            return;
+        }
 
         var file = Path.GetTempFileName();
         var fiscalFile = Path.GetTempFileName();
@@ -360,6 +368,7 @@ internal static class CashSaleScenario
             File.Delete(terminalFile);
         }
 
+        Console.WriteLine("Cash refund checks passed: four invalid amounts denied before fiscalization; legacy unpriced refused; partials 83+84+83, reordered posting, replay, VAT, discount and bonus. ");
         Console.WriteLine("Cash sales passed: bonus reservations, mixed payments, refunds, discounts, fiscal recovery, stock replay and X/Z totals.");
         Console.WriteLine($"Cash fixture: {warehouse.Name} | {type.Name} | {product.Barcode}");
         Console.WriteLine($"Bonus fixture: {cardCode} | {buyer.Name}");
@@ -391,6 +400,163 @@ internal static class CashSaleScenario
 
         Task<BonusCard> ReadBonusCardAsync() =>
             loyalty.GetBonusCardAsync(new GetBonusCardRequest { Code = cardCode }, cancellationToken: token).ResponseAsync;
+
+        async Task CheckWeightedReturnReportsAsync(string executable)
+        {
+            Require(address.IsLoopback && Environment.GetEnvironmentVariable("RETAIL_CASH_REPORT_LAB") == "disposable-loopback"
+                && File.Exists(executable) && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("RetailReports__Connection")),
+                "the report scenario requires an isolated disposable server and a report reader");
+            var firstDate = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var productA = Reference("Weighted return A " + suffix);
+            var productB = Reference("Weighted return B " + suffix);
+            var quoteA = await AddWeightedAsync(productA, 25);
+            var quoteB = await AddWeightedAsync(productB, 35);
+            await stock.PostReceiptAsync(new()
+            {
+                DocumentId = NewId(), WarehouseId = warehouse.Id,
+                Lines = { new ReceiptLine { ProductId = productA.Id, QuantityMilli = 1000, UnitCostKopecks = 4 },
+                    new ReceiptLine { ProductId = productB.Id, QuantityMilli = 1000, UnitCostKopecks = 6 } }
+            }, cancellationToken: token);
+            var snapshot = await stock.SyncStockAsync(new() { WarehouseId = warehouse.Id }, cancellationToken: token);
+            var register = NewId();
+            using var cashier = await SignInAsync(other);
+            using var manager = await SignInAsync(approver);
+            var pay = new SubmitRegisterSaleRequest
+            {
+                ReceiptId = NewId(), RegisterId = register, WarehouseId = warehouse.Id, CacheEpoch = snapshot.CacheEpoch,
+                CustomerId = buyer.Id, Pricing = new RegisterSalePricing { PriceTypeId = type.Id },
+                BonusCard = new RegisterBonusCard { CardId = card.Id, ProgramId = program.Id },
+                Lines = { new SaleLine { ProductId = product.Id, QuantityMilli = 200 } }
+            };
+            pay.Pricing.Lines.Add(new RegisterSaleLinePricing { ProductId = product.Id, PriceId = promotion.Id,
+                VatRateBasisPoints = 1000, TotalKopecks = 50, DiscountKopecks = 50, VatKopecks = 5 });
+            Require((await cashier.SubmitSaleAsync(pay, token)).BonusDeltaKopecks == 12, "seed 12 bonus kopecks");
+            var sale = pay.Clone();
+            sale.ReceiptId = NewId();
+            sale.Lines.Clear();
+            sale.Lines.AddRange([new SaleLine { ProductId = productA.Id, QuantityMilli = 1000 },
+                new SaleLine { ProductId = productB.Id, QuantityMilli = 1000 }]);
+            sale.Pricing.Lines.Clear();
+            sale.Pricing.Lines.AddRange([new RegisterSaleLinePricing { ProductId = productA.Id, PriceId = quoteA,
+                VatRateBasisPoints = 1000, TotalKopecks = 20, DiscountKopecks = 5, VatKopecks = 2 },
+                new RegisterSaleLinePricing { ProductId = productB.Id, PriceId = quoteB,
+                VatRateBasisPoints = 1000, TotalKopecks = 28, DiscountKopecks = 7, VatKopecks = 3 }]);
+            sale.BonusCard.PaymentKopecks = 2;
+            sale.BonusCard.ReservationId = NewId();
+            await new Loyalty.LoyaltyClient(cashierChannel).ReserveBonusPaymentAsync(sale, cancellationToken: token);
+            Require((await cashier.SubmitSaleAsync(sale, token)).BonusDeltaKopecks == 9
+                && (await ReadBonusCardAsync()).BalanceKopecks == 21, "weighted mixed sale: 46 cash, two bonuses paid and 11 earned");
+
+            var head = await ApproveAsync(vat: 3, discount: 7, bonus: 2);
+            var tail = await ApproveAsync(vat: 2, discount: 5, bonus: 0);
+            Require((await cashier.SubmitReturnAsync(tail, token)).BonusDeltaKopecks == -5
+                && (await ReadBonusCardAsync()).BalanceKopecks == 16,
+                "later half delivered first restores zero bonus and removes five accrual kopecks");
+            Require((await cashier.SubmitReturnAsync(tail, token)).Duplicate && (await ReadBonusCardAsync()).BalanceKopecks == 16,
+                "reordered replay does not restore bonus twice");
+            await CheckPartsAsync(tail, (500L, 10L, 1L, 2L, 0L), (500L, 14L, 1L, 3L, 0L));
+            await CheckReportAsync(0.09m, 0.13m, 0.02m, 0.03m, (tail, -0.24m, 0m, -0.02m));
+            Require((await cashier.SubmitReturnAsync(head, token)).BonusDeltaKopecks == -4
+                && (await ReadBonusCardAsync()).BalanceKopecks == 12, "full return restores spent bonuses and removes accrued bonuses exactly");
+            await CheckPartsAsync(head, (0L, 10L, 1L, 3L, 1L), (0L, 14L, 2L, 4L, 1L));
+            await CheckReportAsync(0m, 0m, 0m, 0m, (head, -0.24m, -0.02m, -0.03m));
+            var reversal = new ReverseDocumentRequest { DocumentId = NewId(), ReversesDocumentId = tail.ReceiptId };
+            await stock.ReverseDocumentAsync(reversal, cancellationToken: token);
+            Require((await ReadBonusCardAsync()).BalanceKopecks == 18, "reversal retains the earliest half's exact bonus");
+            Require((await stock.ReverseDocumentAsync(reversal, cancellationToken: token)).Duplicate
+                && (await ReadBonusCardAsync()).BalanceKopecks == 18, "reversal replay leaves the bonus balance unchanged");
+            await CheckPartsAsync(tail, (500L, 10L, 1L, 2L, 0L), (500L, 14L, 1L, 3L, 0L));
+            await CheckReportAsync(0.10m, 0.14m, 0.02m, 0.03m,
+                (new SubmitRegisterReturnRequest { ReceiptId = reversal.DocumentId }, 0.24m, 0m, 0.02m));
+            Console.WriteLine("Weighted cash refund report passed: out-of-order two-line refunds, exact line profit, receipt VAT, bonus balance, replay and reversal.");
+
+            async Task<string> AddWeightedAsync(AddReferenceRequest item, long shelf)
+            {
+                await stock.AddProductAsync(item, cancellationToken: token);
+                var price = promotion.Clone();
+                price.Id = NewId();
+                price.SourceId = NewId();
+                price.ProductId = item.Id;
+                price.AmountKopecks = shelf;
+                price.DiscountBasisPoints = 2000;
+                await commercial.SetProductPriceAsync(price, cancellationToken: token);
+                return price.Id;
+            }
+
+            async Task<SubmitRegisterReturnRequest> ApproveAsync(long vat, long discount, long bonus)
+            {
+                var body = new SubmitRegisterReturnRequest
+                {
+                    ReceiptId = NewId(), RegisterId = register, OriginalReceiptId = sale.ReceiptId, CacheEpoch = snapshot.CacheEpoch,
+                    Lines = { new SaleLine { ProductId = productA.Id, QuantityMilli = 500 },
+                        new SaleLine { ProductId = productB.Id, QuantityMilli = 500 } },
+                    TotalKopecks = 24, VatKopecks = vat, DiscountKopecks = discount
+                };
+                if (bonus != 0) body.BonusPaymentKopecks = bonus;
+                var approved = await manager.ApproveReturnAsync(new() { CashierId = cashier.User.Id, Receipt = body }, token);
+                body.ApprovalId = approved.Id;
+                return body;
+            }
+
+            async Task CheckPartsAsync(SubmitRegisterReturnRequest receipt, (long, long, long, long, long) lineA,
+                (long, long, long, long, long) lineB)
+            {
+                await using var database = new NpgsqlConnection(Environment.GetEnvironmentVariable("RetailReports__Connection"));
+                await database.OpenAsync(token);
+                await using var transaction = await database.BeginTransactionAsync(token);
+                await using (var readOnly = new NpgsqlCommand("SET TRANSACTION READ ONLY", database, transaction))
+                    await readOnly.ExecuteNonQueryAsync(token);
+                await using var query = new NpgsqlCommand("""
+                    SELECT p.product_id, p.before_milli, p.total_kopecks, p.vat_kopecks, p.discount_kopecks, p.bonus_kopecks
+                    FROM inventory_register_cash_return_part p JOIN inventory_register_return r ON r.receipt_id=p.receipt_id
+                    WHERE p.receipt_id=$1 AND p.posted AND r.cash_parts_recorded;
+                    """, database, transaction);
+                query.Parameters.Add(new NpgsqlParameter { Value = Guid.Parse(receipt.ReceiptId) });
+                var byProduct = new Dictionary<string, (long, long, long, long, long)>();
+                await using var rows = await query.ExecuteReaderAsync(token);
+                while (await rows.ReadAsync(token))
+                    byProduct.Add(rows.GetGuid(0).ToString(), (rows.GetInt64(1), rows.GetInt64(2), rows.GetInt64(3), rows.GetInt64(4), rows.GetInt64(5)));
+                Require(byProduct.Count == 2 && byProduct[productA.Id] == lineA && byProduct[productB.Id] == lineB,
+                    "total, VAT, discount and bonus are persisted for each product's original weighted interval");
+            }
+
+            async Task CheckReportAsync(decimal revenueA, decimal revenueB, decimal costA, decimal costB,
+                (SubmitRegisterReturnRequest Receipt, decimal Gross, decimal Bonus, decimal Vat) check)
+            {
+                var output = Directory.CreateTempSubdirectory("retail-weighted-report-");
+                try
+                {
+                    var path = Path.Combine(output.FullName, "report");
+                    var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet") { UseShellExecute = false };
+                    var date = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    foreach (var arg in new[] { executable, "report", firstDate, date, path }) start.ArgumentList.Add(arg);
+                    using var report = Process.Start(start) ?? throw new InvalidOperationException("Could not start the report.");
+                    try { await report.WaitForExitAsync(token); }
+                    finally { if (!report.HasExited) report.Kill(); }
+                    Require(report.ExitCode is 0 or 3, "back-office report exported");
+                    var csv = File.ReadAllLines(Path.Combine(path, "По товарам.csv"));
+                    AssertProduct(productA.Id, revenueA, costA);
+                    AssertProduct(productB.Id, revenueB, costB);
+                    var auditRow = File.ReadAllLines(Path.Combine(path, "Кассовые операции.csv")).Skip(1)
+                        .Select(line => line.Split(';')).Single(row => row[0] == '"' + check.Receipt.ReceiptId + '"');
+                    Require(Money(auditRow[6]) == check.Gross && Money(auditRow[8]) == check.Bonus && Money(auditRow[10]) == check.Vat,
+                        "check history shows the exact tender and VAT with correct reversal sign");
+
+                    void AssertProduct(string item, decimal revenue, decimal cost)
+                    {
+                        var row = csv.Skip(1).Select(line => line.Split(';')).Single(row => row[1] == '"' + item + '"');
+                        Require(Money(row[4]) == revenue && Money(row[5]) == cost && Money(row[6]) == revenue - cost && row[7] == "0",
+                            "weighted per-product revenue, cost and profit use the posted amount, not the timestamp order");
+                    }
+                }
+                finally
+                {
+                    output.Delete(recursive: true);
+                }
+            }
+
+            static decimal Money(string field) => decimal.Parse(field.Replace(',', '.'), CultureInfo.InvariantCulture);
+        }
 
         async Task CheckReceiptQueueIsolationAsync(StockCache cache, RegisterSession firstCashier, RegisterSession secondCashier,
             IFiscalShiftDevice device, FiscalOperator actor)
@@ -726,6 +892,19 @@ internal static class CashSaleScenario
             await ExpectRpcErrorAsync(refundCashier.ApproveReturnAsync(proposal, token), StatusCode.PermissionDenied);
             await ExpectRpcErrorAsync(saleCashier.ApproveReturnAsync(selfApproval, token), StatusCode.PermissionDenied);
             await ExpectRpcErrorAsync(refundCashier.SubmitReturnAsync(proposal.Receipt, token), StatusCode.PermissionDenied);
+            // Schema-valid, independently incorrect receipt amounts must be refused at approval,
+            // not only later on replay of an already approved body.
+            var xBefore = await device.ReadXReportAsync(refundShift.Id, actor, token);
+            foreach (Action<SubmitRegisterReturnRequest> change in new Action<SubmitRegisterReturnRequest>[]
+                { r => r.TotalKopecks++, r => r.VatKopecks++, r => r.DiscountKopecks++, r => r.BonusPaymentKopecks++ })
+            {
+                var mismatch = proposal.Clone();
+                change(mismatch.Receipt);
+                await ExpectRpcErrorAsync(manager.ApproveReturnAsync(mismatch, token), StatusCode.FailedPrecondition);
+            }
+            Require(cache.FindCashReceipt(firstId) is null && await BalanceAsync() == 0
+                && (await device.ReadXReportAsync(refundShift.Id, actor, token)).Returns == xBefore.Returns,
+                "incorrect cash return amounts reach neither stock nor the fiscal emulator");
             var approval = await manager.ApproveReturnAsync(proposal, token);
             Require(approval.ManagerId == approver.Id && approval.CashierId == refundCashier.User.Id
                 && approval.Receipt.Equals(proposal.Receipt)
@@ -757,6 +936,14 @@ internal static class CashSaleScenario
                 "partial refund prorates the original price and persists the cashier, manager approval and shift");
             await ExpectReturnErrorAsync(cache.SaveCashReturnAsync(firstId, original.Id, refundCashier.Origin, refundCashier.User,
                 [quantity with { QuantityMilli = 334 }], approval, device, token), CashReturnError.Conflict);
+            await ExpectRpcErrorAsync(stock.PostCustomerReturnAsync(new PostStockReturnRequest
+            {
+                DocumentId = NewId(), OriginalDocumentId = original.Id.ToString(),
+                Lines = { new SaleLine { ProductId = product.Id, QuantityMilli = 100 } }
+            }, cancellationToken: token).ResponseAsync, StatusCode.FailedPrecondition);
+            var staleQuote = proposal.Clone();
+            staleQuote.Receipt.ReceiptId = NewId();
+            await ExpectRpcErrorAsync(manager.ApproveReturnAsync(staleQuote, token), StatusCode.FailedPrecondition);
             var second = await SaveApprovedReturnAsync(saleCashier, quantity);
             var remainder = await SaveApprovedReturnAsync(refundCashier, quantity with { QuantityMilli = 334 });
             Require(second.TotalKopecks == 84 && remainder.TotalKopecks == 83
@@ -811,6 +998,15 @@ internal static class CashSaleScenario
             var initial = await refundCashier.SubmitReturnAsync(firstRequest, token);
             Require(!initial.Duplicate && initial.BonusDeltaKopecks == -20 && (await ReadBonusCardAsync()).BalanceKopecks == 42
                 && await BalanceAsync() == 333, "partial return removes the corresponding bonus before acknowledgement");
+            // The two cashiers can flush different local queues. A later receipt retains its
+            // reserved rounding boundary even when its server post arrives before the middle one.
+            await ExpectRpcErrorAsync(stock.ReverseDocumentAsync(new ReverseDocumentRequest
+            {
+                DocumentId = NewId(), ReversesDocumentId = first.Id.ToString()
+            }, cancellationToken: token).ResponseAsync, StatusCode.FailedPrecondition);
+            var lastRequest = remainder.ToReturnRequest(cache.FindCashReturnApproval(remainder.Id)!.Id);
+            Require(!(await refundCashier.SubmitReturnAsync(lastRequest, token)).Duplicate && await BalanceAsync() == 667,
+                "out-of-order last partial refund uses its approved rounding interval");
             await refundCashier.FlushCashSalesAsync(cache, token);
             await saleCashier.FlushCashSalesAsync(cache, token);
             var acknowledged = await refundCashier.SubmitReturnAsync(firstRequest, token);
@@ -862,6 +1058,22 @@ internal static class CashSaleScenario
                 cancellationToken: token);
             Require((await ReadBonusCardAsync()).BalanceKopecks == 0 && await BalanceAsync() == 1000,
                 "reversing the original sale removes its bonus and restores stock");
+
+            // Older register sales could omit all pricing. The server may not quote them
+            // from today's price list or accept an amount supplied by the return.
+            var legacySale = new SubmitRegisterSaleRequest
+            {
+                ReceiptId = NewId(), RegisterId = original.RegisterId.ToString(), CacheEpoch = original.CatalogEpoch,
+                WarehouseId = warehouse.Id, Lines = { new SaleLine { ProductId = product.Id, QuantityMilli = 1000 } }
+            };
+            await saleCashier.SubmitSaleAsync(legacySale, token);
+            var unpriced = proposal.Clone();
+            unpriced.Receipt.ReceiptId = NewId();
+            unpriced.Receipt.OriginalReceiptId = legacySale.ReceiptId;
+            await ExpectRpcErrorAsync(manager.ApproveReturnAsync(unpriced, token), StatusCode.FailedPrecondition);
+            await stock.ReverseDocumentAsync(new ReverseDocumentRequest { DocumentId = NewId(), ReversesDocumentId = legacySale.ReceiptId },
+                cancellationToken: token);
+            Require(await BalanceAsync() == 1000, "unpriced register sale was not refunded automatically");
 
             async Task<CashReceipt> SaveApprovedReturnAsync(RegisterSession cashier, CashReturnQuantity item)
             {

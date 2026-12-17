@@ -105,8 +105,10 @@ python3 tools/operations/retail_watch.py retail /var/lib/postgresql --state /sec
 ops=tools/operations/retail_update.py
 root=/srv/retail/deploy
 python3 "$ops" --root "$root" register /scratch/previous/server 0.1.0 retail
-python3 "$ops" --root "$root" pack /scratch/next/server next.zip 0.1.1 36 0.1.0 36
+python3 "$ops" --root "$root" pack /scratch/next/server next.zip 0.1.1 37 0.1.0 36
 ```
+
+В примере 36 → 37 добавлен учёт согласованных наличных возвратов. До смены версии завершите очереди старых касс и сверку неподтверждённых возвратов. См. [правила согласования и восстановления](register-cash-refunds.md).
 
 ### Подготовить, проверить и переключить
 
@@ -188,10 +190,13 @@ RETAIL_OPS_INTEGRATION=1 python3 -B -m unittest discover -s tools/operations -v
 ## Проверки доступности сервера
 
 Сервер отвечает на `GET /health/live` после запуска HTTP/2 и на
-`GET /health/ready` только если отвечает PostgreSQL (проба ограничена
-по времени). При недоступной БД readiness возвращает HTTP 503; liveness
+`GET /health/ready` только если PostgreSQL отвечает и версия складской схемы совпадает с версией сервера
+(проба ограничена по времени). При недоступной БД или несовместимой схеме readiness возвращает HTTP 503; liveness
 продолжает отвечать, поэтому сбой БД не должен вызывать бесконечный
 перезапуск приложения. Никаких сведений о подключении ответ не раскрывает.
+При запуске (в том числе с `--migrate-only`) сервер проверяет версию до инициализации подсистем:
+более новую БД не изменяет и не открывает сетевой порт. Пустую БД и поддерживаемую старую схему
+мигрирует штатно. Проверка не заменяет остановку несовместимых экземпляров перед обновлением.
 Проверка с самого узла:
 
 ```bash

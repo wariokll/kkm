@@ -37,6 +37,35 @@ public sealed class FiscalConfigurationTests
         string? com, string? baud, string field) => Assert.Contains(field, Assert.Throws<PoscenterException>(() =>
             Parse(transport, host, port, com, baud, true)).Message);
 
+    [Theory]
+    [InlineData(null, "RETAIL_KKT_TRANSPORT", "serial")]
+    [InlineData(null, "RETAIL_KKT_COM_PORT", "COM3")]
+    [InlineData(null, "RETAIL_KKT_HOST", "192.0.2.10")]
+    [InlineData("", "RETAIL_KKT_BAUD_RATE", "115200")]
+    [InlineData("emulator", "RETAIL_KKT_SERIAL_PROTOCOL", "kkt2")]
+    [InlineData("emulator", "RETAIL_KKT_PORT", "7778")]
+    [InlineData("emulator", "RETAIL_KKT_PASSWORD", "17")]
+    [InlineData("emulator", "RETAIL_KKT_TAX_SYSTEM", "1")]
+    public void HardwareSettingsCannotSilentlyUseEmulator(string? driver, string field, string value)
+    {
+        foreach (var statusOnly in new[] { false, true })
+        {
+            var problem = Assert.Throws<PoscenterException>(() => FiscalConfiguration.Read(
+                key => key == "RETAIL_KKT_DRIVER" ? driver : key == field ? value : null, statusOnly));
+            Assert.Contains("RETAIL_KKT_DRIVER=poscenter", problem.Message);
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("emulator")]
+    public void EmulatorWithoutHardwareOptionsKeepsExistingBehavior(string? driver)
+    {
+        var config = FiscalConfiguration.Read(key => key == "RETAIL_KKT_DRIVER" ? driver : null, true);
+        Assert.False(config.UsesPoscenter);
+        Assert.False(config.UsesSerial);
+    }
+
     private static FiscalConfiguration Parse(string? transport, string? host, string? port, string? com, string? baud, bool statusOnly) =>
         FiscalConfiguration.Read(key => key switch
         {

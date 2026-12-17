@@ -353,10 +353,29 @@ public sealed partial class TouchTests
         await WaitFor(() => dialog.IsEffectivelyEnabled && returnStatus.Text == "Возврат не подтверждён менеджером.", token);
         await AssertNoRefundYet(); // Cancelling approval leaves the confirmed sale and its stock intact.
 
+        // A manager can approve while the register cannot yet pay. Closing the window here
+        // must not lose the accepted request or turn a retry into another reservation.
+        await device.MoveCashAsync(Guid.CreateVersion7(), shift, cashier, FiscalCashMovementKind.Withdrawal, paid.TotalKopecks, token);
+        approvalDialog = await EnterManagerConfirmation();
+        Tap(approvalDialog, input, "SignIn");
+        await WaitFor(() => dialog.IsEffectivelyEnabled && returnStatus.Text?.Contains("недостаточно наличных") == true, token);
+        Assert.Equal(0, (await device.ReadXReportAsync(shift, cashier, token)).Returns!.Count);
+        const string pendingSql = "SELECT receipt_id FROM pending_cash_return_approval WHERE original_id=$receipt;";
+        var originalOperation = Assert.IsType<string>(ReadCashFixtureRow(cachePath, pendingSql, paid.Id));
+        Tap(dialog, input, "CloseReturn");
+        await WaitFor(() => !dialog.IsVisible, token);
+        await device.MoveCashAsync(Guid.CreateVersion7(), shift, cashier, FiscalCashMovementKind.Deposit, paid.TotalKopecks, token);
+        await WaitFor(() => window.FindControl<Button>("OpenReturnButton")!.IsEffectivelyEnabled, token);
+        Tap(window, input, "OpenReturn");
+        dialog = await CashFixtureDialog<CashReturnWindow>(window, token);
+        Assert.Contains(originalOperation, dialog.FindControl<TextBlock>("ReturnMessage")!.Text);
+        Assert.False(dialog.FindControl<Button>("SetReturnQuantity")!.IsEffectivelyVisible);
         approvalDialog = await EnterManagerConfirmation();
         Tap(approvalDialog, input, "SignIn");
         await WaitFor(() => !dialog.IsVisible, token);
         var refund = await ReadSingleEmulatorReceiptAfterAck(data, cachePath, paid.Id, token);
+        Assert.Equal(originalOperation, refund.Id.ToString());
+        Assert.Null(ReadCashFixtureRow(cachePath, pendingSql, paid.Id));
         Assert.Equal(paid.Id, refund.OriginalReceiptId);
         Assert.Equal(paid.RegisterId, refund.RegisterId);
         Assert.Equal(paid.CashierId, refund.CashierId);

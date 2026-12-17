@@ -12,14 +12,8 @@ internal static class InventoryRequest
     public static Guid Actor(ServerCallContext context) =>
         Guid.Parse(context.GetHttpContext().User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
-    public static Guid RequirePinRegister(Guid register, ServerCallContext context)
-    {
-        var user = context.GetHttpContext().User;
-        if (user.HasClaim(IRegisterReceiptAuthority.PinClaim, "true") &&
-            (!Guid.TryParseExact(user.FindFirstValue(IRegisterReceiptAuthority.RegisterClaim), "D", out var bound) || bound != register))
-            throw new RpcException(new Status(StatusCode.PermissionDenied, "The PIN session belongs to another register."));
-        return register;
-    }
+    public static Guid CheckSessionRegisterId(ServerCallContext context, string value, bool requireBound) =>
+        RegisterSessionScope.Require(context.GetHttpContext().User, RequiredId(value, "register_id"), requireBound);
 
     public static Guid? OptionalId(string value, string field) => value.Length == 0 ? null : RequiredId(value, field);
 

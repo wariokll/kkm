@@ -251,6 +251,12 @@ public sealed partial class StockCache
             );
             CREATE INDEX IF NOT EXISTS cash_register_pending
                 ON cash_sale(server, sequence) WHERE journal_sequence IS NULL;
+            CREATE TABLE IF NOT EXISTS pending_cash_return_approval (
+                receipt_id TEXT PRIMARY KEY NOT NULL,
+                server TEXT NOT NULL, cashier_id TEXT NOT NULL, original_id TEXT NOT NULL,
+                manager_id TEXT NOT NULL, manager_login TEXT NOT NULL, request BLOB NOT NULL,
+                UNIQUE (server, cashier_id), UNIQUE (server, original_id)
+            );
             CREATE TABLE IF NOT EXISTS pending_marking_cash_sale (
                 receipt_id TEXT PRIMARY KEY NOT NULL,
                 shift_id TEXT NOT NULL,

@@ -392,6 +392,9 @@ public sealed partial class StockCache
         WriteCashReceipt(connection, transaction, receipt, JsonSerializer.SerializeToUtf8Bytes(receipt), approval.Id,
             receipt.Marking is null ? session : null, pendingProof);
         SaveCashReturnApproval(connection, transaction, receipt.Id, approval);
+        using var retire = CashSaleCommand(connection, transaction, "DELETE FROM pending_cash_return_approval WHERE receipt_id = $id;",
+            ("$id", receipt.Id.ToString()));
+        retire.ExecuteNonQuery();
         if (receipt.CashTotalKopecks == 0)
         {
             using var confirm = CashSaleCommand(connection, transaction, """

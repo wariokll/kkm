@@ -100,6 +100,8 @@ service Commercial {
   rpc SetProductPrice(ProductPrice) returns (AddReferenceReply);
   rpc GetProductPrice(GetProductPriceRequest) returns (GetProductPriceReply);
   rpc PostRevaluation(PostRevaluationRequest) returns (DocumentReply);
+  // Same UUID/request semantics, but unavailable on servers which may reset discounts.
+  rpc PostDiscountPreservingRevaluation(PostRevaluationRequest) returns (DocumentReply);
   rpc GetRevaluation(GetDocumentRequest) returns (Revaluation);
 }
 
@@ -329,6 +331,7 @@ message GetProductPriceRequest {
 message GetProductPriceReply {
   ProductPrice price = 1;
   VatRate vat_rate = 2;
+  bool supports_discount_preserving_revaluation = 3;
 }
 
 message AddMeasurementUnitRequest {

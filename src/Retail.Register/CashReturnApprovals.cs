@@ -5,6 +5,8 @@ using Retail.Inventory.V1;
 
 namespace Retail.Register;
 
+internal sealed record CashApprovalIntent(string ManagerId, string ManagerLogin, ApproveRegisterReturnRequest Request);
+
 public sealed partial class StockCache
 {
     public static ApproveRegisterReturnRequest ReturnApprovalRequest(Guid id, CashReturnSource source, string cashierId,
@@ -39,6 +41,54 @@ public sealed partial class StockCache
         body.Lines.Clear();
         body.Lines.AddRange(sorted);
         return new ApproveRegisterReturnRequest { CashierId = receipt.CashierId, Receipt = body };
+    }
+
+    internal CashApprovalIntent? ReadCashApprovalIntent(string origin, string cashier)
+    {
+        using var connection = Open();
+        using var query = CashSaleCommand(connection, null, """
+            SELECT manager_id, manager_login, request FROM pending_cash_return_approval WHERE server = $server AND cashier_id = $cashier;
+            """, ("$server", origin), ("$cashier", cashier));
+        using var row = query.ExecuteReader();
+        return row.Read() ? new(row.GetString(0), row.GetString(1), ApproveRegisterReturnRequest.Parser.ParseFrom(row.GetFieldValue<byte[]>(2))) : null;
+    }
+
+    internal bool RememberCashApprovalIntent(string origin, CashApprovalIntent intent)
+    {
+        var request = intent.Request;
+        var body = request.Receipt;
+        using var connection = Open();
+        using var durability = CashSaleCommand(connection, null, "PRAGMA synchronous=FULL;");
+        durability.ExecuteNonQuery();
+        using var tx = connection.BeginTransaction(deferred: false);
+        using var write = CashSaleCommand(connection, tx, """
+            INSERT INTO pending_cash_return_approval(receipt_id, server, cashier_id, original_id, manager_id, manager_login, request)
+            VALUES ($id, $server, $cashier, $original, $manager, $login, $request) ON CONFLICT DO NOTHING;
+            """, ("$id", body.ReceiptId), ("$server", origin), ("$cashier", request.CashierId), ("$original", body.OriginalReceiptId),
+            ("$manager", intent.ManagerId), ("$login", intent.ManagerLogin), ("$request", request.ToByteArray()));
+        var firstAttempt = write.ExecuteNonQuery() == 1;
+        if (!firstAttempt)
+        {
+            using var same = CashSaleCommand(connection, tx, """
+                SELECT 1 FROM pending_cash_return_approval WHERE server = $server AND receipt_id = $id
+                    AND manager_id = $manager AND request = $request;
+                """, ("$server", origin), ("$id", body.ReceiptId), ("$manager", intent.ManagerId), ("$request", request.ToByteArray()));
+            if (same.ExecuteScalar() is null)
+            {
+                throw new InvalidDataException("Сначала завершите сохранённое согласование возврата на этой кассе.");
+            }
+        }
+        tx.Commit();
+        return firstAttempt;
+    }
+
+    internal void ForgetRejectedCashApprovalIntent(string origin, ApproveRegisterReturnRequest request)
+    {
+        using var connection = Open();
+        using var clear = CashSaleCommand(connection, null, """
+            DELETE FROM pending_cash_return_approval WHERE server = $server AND receipt_id = $id AND request = $request;
+            """, ("$server", origin), ("$id", request.Receipt.ReceiptId), ("$request", request.ToByteArray()));
+        clear.ExecuteNonQuery();
     }
 
     public CashReceipt? FindUnapprovedCashReturn(string origin, string cashierId)

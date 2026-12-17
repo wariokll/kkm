@@ -1,19 +1,31 @@
 #!/usr/bin/env bash
-# Start the server from a verified, already unpacked Linux package; never install it.
+# Start a verified, unpacked Linux package (or an explicit framework-dependent server DLL); never install it.
 set -euo pipefail
 umask 077
 ulimit -c 0
 
 fail() { printf 'Linux server smoke: %s\n' "$*" >&2; exit 1; }
-(( $# >= 1 && $# <= 3 )) || fail 'usage: smoke-linux-server.sh PATH/TO/Retail.Server [TOUCH_TEST_DLL [sale|return]]'
+(( $# >= 1 && $# <= 3 )) || fail 'usage: smoke-linux-server.sh PATH/TO/Retail.Server[.dll] [TOUCH_TEST_DLL [sale|return]]'
 [[ "$(uname -s)" == Linux ]] || fail 'Linux is required'
 (( EUID != 0 )) || fail 'run as an unprivileged user, not root'
 server=$(realpath -e -- "$1") || fail 'server executable not found'
-[[ ${server##*/} == Retail.Server && -f "$server" && -x "$server" ]] ||
-    fail 'expected the unpacked Retail.Server executable'
 serverdir=${server%/*}
-for member in Retail.Server.dll Retail.Server.runtimeconfig.json Retail.Server.deps.json libhostfxr.so libcoreclr.so; do
-    [[ -s "$serverdir/$member" ]] || fail "missing self-contained package member: $member"
+launch=("$server")
+smoke_label='packaged Linux server'
+runtime_env=()
+if [[ ${server##*/} == Retail.Server.dll ]]; then
+    dotnet_bin=$(command -v dotnet) || fail '.NET 10 is required for a framework-dependent server'
+    launch=("$(realpath -e -- "$dotnet_bin")" "$server")
+    smoke_label='framework-dependent Linux server'
+    runtime_env=(DOTNET_ROOT="${DOTNET_ROOT:-}")
+    members=(Retail.Server.dll Retail.Server.runtimeconfig.json Retail.Server.deps.json)
+else
+    [[ ${server##*/} == Retail.Server && -f "$server" && -x "$server" ]] ||
+        fail 'expected the unpacked Retail.Server executable or Retail.Server.dll'
+    members=(Retail.Server.dll Retail.Server.runtimeconfig.json Retail.Server.deps.json libhostfxr.so libcoreclr.so)
+fi
+for member in "${members[@]}"; do
+    [[ -s "$serverdir/$member" ]] || fail "missing server artifact: $member"
 done
 
 find_tool() {
@@ -155,9 +167,10 @@ SQL
 ) || fail 'cannot verify restricted database role'
 [[ "$role_check" == t ]] || fail 'application role has unexpected database or cluster privileges'
 
-# Start the apphost directly, with no global .NET, site config, proxy, or integration credentials.
+# The packaged mode still executes its own self-contained apphost. No site config or integrations.
 start_server() {
     local log=$1 db=$2
+    shift 2
     (
         cd -- "$work/home"
         exec env -i PATH=/usr/bin:/bin HOME="$work/home" TMPDIR="$work" LC_ALL=C \
@@ -165,15 +178,16 @@ start_server() {
             JournalPort="$serverport" RetailAdmin__Login=admin RetailAdmin__Password="$admin_password" \
             RetailRegisterPin__Pepper="$pin_pepper" \
             ConnectionStrings__Journal="Host=127.0.0.1;Port=$dbport;Username=retail_smoke_app;Database=$db;Password=$db_password;Timeout=2" \
-            "$server"
+            "${runtime_env[@]}" "${launch[@]}" "$@"
     ) >"$work/$log" 2>&1 &
     server_pid=$!
 }
 
 expect_refused_start() {
-    local db=$1 log=$2 reason=$3
+    local db=$1 log=$2 expected=$3
+    shift 3
     {
-        start_server "$log" "$db"
+        start_server "$log" "$db" "$@"
         wait_server 150 || return 1
         if wait "$server_pid"; then
             server_pid=
@@ -181,9 +195,9 @@ expect_refused_start() {
         fi
         server_pid=
     } 2>"$work/shell-$log" # Suppress the shell's diagnostic for the expected .NET abort.
-    ! grep -Fq 'Now listening on:' "$work/$log" && grep -Fq "42501: $reason" "$work/$log"
+    ! grep -Fq 'Now listening on:' "$work/$log" && grep -Fq "$expected" "$work/$log"
 }
-expect_refused_start retail_smoke_protected protected-start.log 'permission denied for database "retail_smoke_protected"' ||
+expect_refused_start retail_smoke_protected protected-start.log '42501: permission denied for database "retail_smoke_protected"' ||
     fail 'expected the database to deny packaged server CONNECT with SQLSTATE 42501 before binding'
 printf 'PASS PostgreSQL 17: restricted application role owns only fixture database; protected database denied CONNECT (42501)\n'
 
@@ -191,7 +205,7 @@ printf 'PASS PostgreSQL 17: restricted application role owns only fixture databa
 # the schema's CREATE privilege and require the precise PostgreSQL authorization error.
 bootstrap_sql retail_smoke -c 'REVOKE CREATE ON SCHEMA public FROM pg_database_owner' \
     >"$work/pg-deny-create.log" 2>&1 || fail 'cannot restrict the application schema for the negative startup'
-expect_refused_start retail_smoke denied-start.log 'permission denied for schema public' ||
+expect_refused_start retail_smoke denied-start.log '42501: permission denied for schema public' ||
     fail 'expected startup to refuse schema creation with PostgreSQL SQLSTATE 42501 before binding'
 relations=$(app_sql retail_smoke -c "SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace" \
     2>"$work/pg-schema.log") || fail 'cannot inspect database after refused startup'
@@ -199,7 +213,66 @@ relations=$(app_sql retail_smoke -c "SELECT count(*) FROM pg_class WHERE relname
 printf 'PASS PostgreSQL 17: missing schema CREATE refused startup (42501) before listening; no objects created\n'
 bootstrap_sql retail_smoke -c 'GRANT CREATE ON SCHEMA public TO pg_database_owner' \
     >"$work/pg-allow-create.log" 2>&1 || fail 'cannot restore the fixture schema privilege'
+# Read the actual upper migration from the disposable database, not a second copy of the server cap.
+migrate_only() {
+    local log=$1
+    start_server "$log" retail_smoke --migrate-only
+    wait_server 200 || fail 'offline migration did not exit'
+    wait "$server_pid" || fail 'offline migration failed'
+    server_pid=
+    if grep -Fq 'Now listening on:' "$work/$log"; then fail 'migrate-only started a listener'; fi
+}
+migrate_only fresh-migrate.log
+current=$(app_sql retail_smoke -c 'SELECT max(version) FROM inventory_schema')
+[[ "$current" =~ ^[1-9][0-9]{0,7}$ ]] || fail 'invalid migrated version'
+grep -Fxq "retail-schema:$current" "$work/fresh-migrate.log" || fail 'migration result differs from the ledger'
+future=$((current + 1))
+warehouse_id='01920111-1111-7000-8000-000000000001'
+app_sql retail_smoke -c "INSERT INTO inventory_warehouse(id,name,source_system,source_id) VALUES
+    ('$warehouse_id','Preserved stockroom','schema_smoke','existing-row');
+    INSERT INTO inventory_schema VALUES ($future)" >/dev/null
+
+# Catch even a no-op CREATE in the first module, not only committed changes in the inventory module.
+bootstrap_sql retail_smoke >/dev/null <<'SQL' || fail 'cannot install synthetic DDL sentinel'
+CREATE FUNCTION smoke_refuse_ddl() RETURNS event_trigger LANGUAGE plpgsql
+    AS $$ BEGIN RAISE EXCEPTION 'Unexpected DDL against a future schema'; END $$;
+CREATE EVENT TRIGGER smoke_refuse_ddl ON ddl_command_start EXECUTE FUNCTION smoke_refuse_ddl();
+SQL
+state() {
+    app_sql retail_smoke -c "SELECT oid, relkind, relname FROM pg_class WHERE relnamespace = 'public'::regnamespace ORDER BY oid;
+        SELECT version FROM inventory_schema ORDER BY version;
+        SELECT * FROM inventory_warehouse WHERE id = '$warehouse_id'"
+}
+state >"$work/before-future"
+for mode in direct migrate; do
+    args=()
+    if [[ $mode == migrate ]]; then args=(--migrate-only); fi
+    expect_refused_start retail_smoke "future-$mode.log" "Inventory schema $future is newer than supported version $current." "${args[@]}" ||
+        fail "future schema not refused before migrations and listener: $mode"
+    state >"$work/after-future"
+    cmp -s "$work/before-future" "$work/after-future" || fail 'refused start changed the fixture'
+done
+printf 'PASS schema %d: direct and migrate-only fail before DDL and listening; ledger, relations and data untouched\n' "$future"
+bootstrap_sql retail_smoke -c 'DROP EVENT TRIGGER smoke_refuse_ddl; DROP FUNCTION smoke_refuse_ddl()' >/dev/null
+app_sql retail_smoke -c "DELETE FROM inventory_schema WHERE version = $future" >/dev/null
 unset bootstrap_password
+
+# Reconstruct two historical starting points by removing exactly the migrations' objects,
+# in reverse dependency order. Only run against this harness's own throwaway DB.
+rewind_cash_return_migration() {
+    app_sql retail_smoke -c 'BEGIN; DROP TABLE inventory_register_cash_return_part;
+        ALTER TABLE inventory_register_return DROP COLUMN cash_parts_recorded;
+        DELETE FROM inventory_schema WHERE version = 37; COMMIT' >/dev/null
+}
+rewind_cash_return_migration
+app_sql retail_smoke -c 'BEGIN; DROP TABLE inventory_reception_product, inventory_reception;
+    DELETE FROM inventory_schema WHERE version = 36; COMMIT' >/dev/null
+[[ $(app_sql retail_smoke -c 'SELECT max(version) FROM inventory_schema') == 35 ]] || fail 'wrong historical baseline'
+migrate_only old-migrate.log
+grep -Fxq "retail-schema:$current" "$work/old-migrate.log" || fail 'could not migrate from historical schema 35'
+rewind_cash_return_migration
+previous=$((current - 1))
+[[ $(app_sql retail_smoke -c 'SELECT max(version) FROM inventory_schema') == "$previous" ]] || fail 'wrong predecessor'
 
 start_server server.log retail_smoke
 unset pin_pepper
@@ -234,6 +307,24 @@ FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
 SQL
 ) || fail 'cannot inspect migrated schema ownership'
 [[ "$schema_owner" == t ]] || fail 'expected the restricted application role to create the server tables'
+[[ $(app_sql retail_smoke -c "SELECT count(*) = $current AND min(version) = 1 AND max(version) = $current AND
+    to_regclass('inventory_reception_product') IS NOT NULL AND to_regclass('inventory_reception') IS NOT NULL AND
+    to_regclass('inventory_register_cash_return_part') IS NOT NULL AND to_regclass('inventory_register_cash_return_source') IS NOT NULL AND
+    to_regclass('inventory_register_cash_return_history') IS NOT NULL AND
+    EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public'
+        AND table_name='inventory_register_return' AND column_name='cash_parts_recorded' AND is_nullable='NO')
+    FROM inventory_schema") == t ]] ||
+    fail 'supported predecessor was not fully upgraded'
+[[ $(app_sql retail_smoke -c "SELECT count(*) FROM inventory_warehouse WHERE id = '$warehouse_id' AND
+    name = 'Preserved stockroom' AND source_system = 'schema_smoke' AND source_id = 'existing-row' AND store_id IS NULL") == 1 ]] ||
+    fail 'upgrading lost existing warehouse data'
+app_sql retail_smoke -c "INSERT INTO inventory_schema VALUES ($future)" >/dev/null
+health_is ready 503 Unhealthy || fail 'running server must not advertise ready on future schema'
+health_is live 200 Healthy || fail 'schema incompatibility is not a liveness failure'
+app_sql retail_smoke -c "DELETE FROM inventory_schema WHERE version = $future" >/dev/null
+health_is ready 200 Healthy || fail 'readiness did not recover on the supported schema'
+printf 'PASS empty DB, 35 -> %d, %d -> %d with preserved warehouse; ready 200 -> 503 -> 200 on schema %d -> %d -> %d\n' \
+    "$current" "$previous" "$current" "$current" "$future" "$current"
 unset db_password
 printf 'PASS PostgreSQL 17: restricted application role initialized audit, access and inventory schema\n'
 printf 'PASS HTTP/2: live=200 ready=200\n'
@@ -284,4 +375,4 @@ if probe live >/dev/null 2>&1; then fail 'HTTP listener is still responding afte
 pg_stop || fail 'cannot stop disposable PostgreSQL'
 rm -rf -- "$work" || fail 'cannot remove private fixture'
 [[ ! -e "$work" ]] || fail 'private fixture remains after cleanup'
-printf 'PASS packaged Linux server: graceful SIGTERM exit, PostgreSQL stopped, private fixture removed\n'
+printf 'PASS %s: graceful SIGTERM exit, PostgreSQL stopped, private fixture removed\n' "$smoke_label"

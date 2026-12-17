@@ -17,6 +17,30 @@ public sealed partial class SynchronizationTests : IDisposable
     private readonly string _file = Path.GetTempFileName();
     private readonly string _fiscalFile = Path.GetTempFileName();
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(StockCache.CurrentSchemaVersion + 1)]
+    public void RefuseUnsupportedCashierCacheBeforeWriting(int version)
+    {
+        var connectionString = new SqliteConnectionStringBuilder { DataSource = _file, Pooling = false }.ToString();
+        using (var connection = new SqliteConnection(connectionString))
+        {
+            connection.Open();
+            using var seed = connection.CreateCommand();
+            seed.CommandText = $"""
+                CREATE TABLE data_from_other_release (value TEXT NOT NULL);
+                INSERT INTO data_from_other_release VALUES ('preserve me');
+                PRAGMA user_version = {version};
+                """;
+            seed.ExecuteNonQuery();
+        }
+
+        var before = File.ReadAllBytes(_file);
+        var failure = Assert.Throws<UnsupportedStockCacheSchemaException>(() => new StockCache(_file));
+        Assert.Equal(version, failure.Version);
+        Assert.Equal(before, File.ReadAllBytes(_file));
+    }
+
     [Fact]
     public async Task CorruptStockPageLeavesBalanceAndCursorAndRetriesTheSamePage()
     {

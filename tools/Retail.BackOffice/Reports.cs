@@ -101,9 +101,23 @@ internal static class Reports
                 r.IsDBNull(8) ? null : r.GetFieldValue<DateOnly>(8),
                 r.IsDBNull(8) ? null : r.GetFieldValue<DateOnly>(8).DayNumber - through.DayNumber,r[9],r[10]));
 
+        bool cashEvidence;
+        await using (var capability = new NpgsqlCommand("SELECT EXISTS (SELECT 1 FROM inventory_schema WHERE version = 37);", db, tx))
+            cashEvidence = await capability.ExecuteScalarAsync(token) is true;
+        // Fixed SQL fragments for 37+ and historical backups. The marker on the receipt
+        // distinguishes genuine historical fallback from missing evidence of a recent return.
+        var cashColumns = cashEvidence
+            ? "coalesce(rr.cash_parts_recorded,false), cash.quantity_milli,cash.total_kopecks,cash.vat_kopecks,cash.discount_kopecks,cash.bonus_kopecks"
+            : "false,NULL::bigint,NULL::bigint,NULL::bigint,NULL::bigint,NULL::bigint";
+        var cashJoin = cashEvidence
+            ? "LEFT JOIN inventory_register_cash_return_part cash ON cash.receipt_id=rr.receipt_id AND cash.product_id=p.id AND cash.posted"
+            : "";
+        var historicalRefund = cashEvidence ? "rr.receipt_id IS NOT NULL AND NOT rr.cash_parts_recorded" : "rr.receipt_id IS NOT NULL";
+
         var lines = new List<ProfitLine>();
         var receiptNet = new Dictionary<Guid, decimal?>();
-        await Query("""
+        var cashReceipts = new Dictionary<Guid, CashReportAmounts>();
+        await Query($"""
             WITH flow AS (
               SELECT d.id,w.id AS wh,p.id AS product,-sum(m.quantity_milli)/1000 AS qty,
                   -sum(m.quantity_milli::numeric*l.unit_cost_kopecks)/100000 AS cost
@@ -116,19 +130,21 @@ internal static class Reports
                 s.name,s.id,coalesce(rs.register_id,rr.register_id),coalesce(rs.cashier_id,rr.cashier_id),
                 CASE WHEN rs.receipt_id IS NOT NULL OR rr.receipt_id IS NOT NULL THEN b.request END,
                 original.request,
-                CASE WHEN rr.receipt_id IS NOT NULL THEN (
+                CASE WHEN {historicalRefund} THEN (
                   SELECT coalesce(sum(m.quantity_milli),0)::bigint FROM inventory_document prev
                   JOIN inventory_movement m ON m.document_id=prev.id
                   JOIN inventory_lot l ON l.id=m.lot_id AND l.product_id=p.id
                   WHERE prev.return_of=b.return_of AND prev.posted_at < b.posted_at
                   AND NOT EXISTS (SELECT 1 FROM inventory_document rev WHERE rev.reverses=prev.id AND rev.posted_at < b.posted_at)
-                ) END
+                ) END,
+                {cashColumns}
             FROM flow f JOIN inventory_document d ON d.id=f.id JOIN inventory_document b ON b.id=coalesce(d.reverses,d.id)
             JOIN inventory_warehouse w ON w.id=f.wh LEFT JOIN inventory_store s ON s.id=w.store_id
             JOIN inventory_product p ON p.id=f.product LEFT JOIN inventory_measurement_unit u ON u.id=p.unit_id
             LEFT JOIN inventory_register_sale rs ON rs.receipt_id=b.id
             LEFT JOIN inventory_register_return rr ON rr.receipt_id=b.id
             LEFT JOIN inventory_document original ON original.id=rr.original_receipt_id
+            {cashJoin}
             WHERE b.kind IN ('sale','customer_return','write_off') ORDER BY d.posted_at,d.id,p.id
             """, r =>
         {
@@ -139,6 +155,7 @@ internal static class Reports
             }
             var key = new ProfitKey(r[11],r[12],r[4],r[5],r[14],r[6],r[7],r[8]);
             decimal? revenue = null;
+            CashReportAmounts? evidence = null;
             var id = r.GetGuid(0);
             if (!r.IsDBNull(15))
             {
@@ -162,20 +179,41 @@ internal static class Reports
                     else if (net is null || gross < (decimal)card + bonus)
                         gaps.Add(id,"Оплата по частям не совпадает с итогом кассового документа.");
                 }
-                revenue = sign * NetLine(sale, refund, r.GetGuid(7), returned ? r.GetInt64(17) : 0)/100m;
+                if (r.GetBoolean(18))
+                {
+                    cashReceipts.TryAdd(id, new(refund!.TotalKopecks, refund.VatKopecks, refund.DiscountKopecks, refund.BonusPaymentKopecks));
+                    if (!r.IsDBNull(19) && r.GetInt64(19) == Math.Abs(r.GetDecimal(9))*1000)
+                    {
+                        evidence = new(r.GetInt64(20), r.GetInt64(21), r.GetInt64(22), r.GetInt64(23));
+                        revenue = sign * (evidence.Total - evidence.Bonus)/100m;
+                    }
+                }
+                else
+                {
+                    revenue = sign * NetLine(sale, refund, r.GetGuid(7), returned ? r.GetInt64(17) : 0)/100m;
+                }
             }
             if (revenue is null) gaps.Add(id,$"Нет суммы для товара {r[7]}; прибыль по группе не рассчитана.");
-            lines.Add(new(id, key, r.GetDecimal(9), r.GetDecimal(10), revenue));
+            lines.Add(new(id, key, r.GetDecimal(9), r.GetDecimal(10), revenue, evidence));
         });
         await tx.CommitAsync(token);
         var invalid = new HashSet<Guid>();
         foreach (var group in lines.Where(line => receiptNet.ContainsKey(line.Document)).GroupBy(line => line.Document))
         {
             var expected = receiptNet[group.Key];
-            if (expected is not null && group.All(line => line.Revenue.HasValue) && group.Sum(line => line.Revenue) == expected)
+            var hasAllRevenue = group.All(line => line.Revenue.HasValue);
+            if (cashReceipts.TryGetValue(group.Key, out var cash) && (group.Any(line => line.Cash is null)
+                || !cash.Equals(new CashReportAmounts(group.Sum(line => line.Cash!.Total), group.Sum(line => line.Cash!.Vat),
+                    group.Sum(line => line.Cash!.Discount), group.Sum(line => line.Cash!.Bonus)))))
+            {
+                invalid.Add(group.Key);
+                gaps.Add(group.Key, "Строки сохранённого наличного возврата не совпали с кассовым документом; прибыль не рассчитана.");
+                continue;
+            }
+            if (expected is not null && hasAllRevenue && group.Sum(line => line.Revenue) == expected)
                 continue;
             invalid.Add(group.Key);
-            if (expected is not null && group.All(line => line.Revenue.HasValue))
+            if (expected is not null && hasAllRevenue)
                 gaps.Add(group.Key, "Сумма товарных строк после бонусов не совпала с итогом чека; прибыль не рассчитана.");
         }
         var approved = lines.Select(line => invalid.Contains(line.Document) ? line with { Revenue = null } : line).ToArray();
@@ -208,7 +246,8 @@ internal static class Reports
 
     private record ProfitKey(object Store, object StoreId, object Warehouse, object WarehouseId, object Cashier,
         object Product, object ProductId, object Unit);
-    private record ProfitLine(Guid Document, ProfitKey Key, decimal Quantity, decimal Cost, decimal? Revenue);
+    private sealed record CashReportAmounts(decimal Total, decimal Vat, decimal Discount, decimal Bonus);
+    private record ProfitLine(Guid Document, ProfitKey Key, decimal Quantity, decimal Cost, decimal? Revenue, CashReportAmounts? Cash);
 
     private static (decimal Quantity, decimal? Revenue, decimal Cost, int Missing) Aggregate(IEnumerable<ProfitLine> lines)
     {

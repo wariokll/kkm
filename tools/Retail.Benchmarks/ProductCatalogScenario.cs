@@ -45,6 +45,14 @@ internal static class ProductCatalogScenario
         await stock.ConfigureProductAsync(weightedProfile, cancellationToken: token);
         Require((await stock.ConfigureProductAsync(weightedProfile, cancellationToken: token)).Duplicate, "weighted profile replay");
         var pieceProfile = Configure(piece.Id, pieces.Id, ProductQuantityKind.Piece);
+        await stock.ConfigureProductAsync(pieceProfile, cancellationToken: token);
+        var rejectedPiece = Receipt(warehouse.Id, piece.Id, 1500);
+        await ExpectErrorAsync(stock.PostReceiptAsync(rejectedPiece, cancellationToken: token).ResponseAsync,
+            StatusCode.InvalidArgument);
+        rejectedPiece.Lines[0].QuantityMilli = 2000;
+        await stock.PostReceiptAsync(rejectedPiece, cancellationToken: token);
+        Require((await stock.GetBalanceAsync(new GetBalanceRequest { WarehouseId = warehouse.Id, ProductId = piece.Id },
+            cancellationToken: token)).QuantityMilli == 2000, "fractional piece rollback and corrected retry");
         pieceProfile.Profile.RequiresMarking = true;
         pieceProfile.Profile.Alcohol = new AlcoholDetails
         {
@@ -55,13 +63,6 @@ internal static class ProductCatalogScenario
         Require(details.Unit.Symbol == "шт." && details.Unit.QuantityDecimals == 0
             && details.Profile.Equals(pieceProfile.Profile), "product profile and alcohol attributes");
 
-        var rejectedPiece = Receipt(warehouse.Id, piece.Id, 1500);
-        await ExpectErrorAsync(stock.PostReceiptAsync(rejectedPiece, cancellationToken: token).ResponseAsync,
-            StatusCode.InvalidArgument);
-        rejectedPiece.Lines[0].QuantityMilli = 2000;
-        await stock.PostReceiptAsync(rejectedPiece, cancellationToken: token);
-        Require((await stock.GetBalanceAsync(new GetBalanceRequest { WarehouseId = warehouse.Id, ProductId = piece.Id },
-            cancellationToken: token)).QuantityMilli == 2000, "fractional piece rollback and corrected retry");
         var rejectedWeight = new PostSaleRequest
         {
             WarehouseId = warehouse.Id, DocumentId = NewId(),

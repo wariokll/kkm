@@ -6,13 +6,13 @@ using Retail.Inventory.V1;
 internal static partial class MarkingCheckScenario
 {
     private static async Task VerifyOrdinaryLotHoldAsync(GrpcChannel channel, Stock.StockClient stock,
-        Commercial.CommercialClient commercial, AddReferenceRequest plain, AddReferenceRequest marked, string priceType, string vat,
+        Commercial.CommercialClient commercial, AcceptedPackagesFixture incoming, AddReferenceRequest plain, AddReferenceRequest marked, string priceType, string vat,
         string syntheticCode, CancellationToken token)
     {
         var warehouse = Reference("Fixture: ordinary lots in a prepared mixed basket");
         await stock.AddWarehouseAsync(warehouse,cancellationToken:token);
         const string date = "2032-05-02";
-        foreach (var line in new[] { (plain.Id, 1000, "2032-05-01"), (plain.Id, 2000, date), (marked.Id, 1000, date) })
+        foreach (var line in new[] { (plain.Id, 1000, "2032-05-01"), (plain.Id, 2000, date) })
         {
             await stock.PostReceiptAsync(new()
             {
@@ -22,6 +22,7 @@ internal static partial class MarkingCheckScenario
                 } }
             },cancellationToken:token);
         }
+        await incoming.ReceiveAsync(warehouse.Id, marked, 8, 100, date, token, "ordinary-expiry-hold");
         var plainPrice = new ProductPrice
         {
             Id = NewId(), ProductId = plain.Id, PriceTypeId = priceType, SourceSystem = warehouse.SourceSystem, SourceId = NewId(),
@@ -83,8 +84,42 @@ internal static partial class MarkingCheckScenario
             var finite = await bound.ResolveOrdinaryExpiryLotAsync(
                 OrdinaryExpiryLotScenario.Resolve(lookup,partial.LotCode),cancellationToken:token);
             Require(finite.Lot.Equals(partial),"code resolution and exact stocking quantity agree under the hold");
+            var countSnapshot = await stock.GetInventorySnapshotAsync(new()
+            {
+                WarehouseId = warehouse.Id, ProductId = plain.Id
+            }, cancellationToken: token);
+            var partialLot = countSnapshot.Balance.Lots.Single(lot => lot.ExpirationDate == date);
+            var reverseLotReceipt = new ReverseDocumentRequest { DocumentId = NewId(),
+                ReversesDocumentId = partialLot.ReceiptDocumentId };
+            var backToSupplier = new PostStockReturnRequest { DocumentId = NewId(), OriginalDocumentId = partialLot.ReceiptDocumentId,
+                Lines = { new SaleLine { ProductId = plain.Id, QuantityMilli = 2000 } } };
+            await ExpectError(async () => await stock.ReverseDocumentAsync(reverseLotReceipt, cancellationToken: token),
+                StatusCode.FailedPrecondition, "reversing the original ordinary receipt cannot consume its held quantity");
+            await ExpectError(async () => await stock.PostSupplierReturnAsync(backToSupplier, cancellationToken: token),
+                StatusCode.FailedPrecondition, "a supplier return cannot consume the held portion of an ordinary lot");
+            PostInventoryCountRequest Count(long lot, long actual) => new()
+            {
+                WarehouseId = warehouse.Id, DocumentId = NewId(), CacheEpoch = countSnapshot.CacheEpoch,
+                Lines = { new InventoryCountLine { ProductId = plain.Id, LotId = lot, CountedQuantityMilli = actual,
+                    ExpectedRevision = countSnapshot.Revision } }
+            };
+            await ExpectError(async () => await stock.PostInventoryCountAsync(Count(0, 0), cancellationToken: token),
+                StatusCode.FailedPrecondition, "whole-product shortage cannot consume a mixed sale reservation");
+            await ExpectError(async () => await stock.PostInventoryCountAsync(Count(partialLot.LotId, 0), cancellationToken: token),
+                StatusCode.FailedPrecondition, "exact lot shortage cannot consume the held part");
             Require((await stock.SyncStockAsync(stockRequest,cancellationToken:token)).Equals(snapshot),
                 "ordinary lot reads and unconsumed reservation do not alter posted quantities or revisions");
+            backToSupplier.Lines[0].QuantityMilli = 1000;
+            var supplierReturn = await stock.PostSupplierReturnAsync(backToSupplier, cancellationToken: token);
+            await stock.ReverseDocumentAsync(new() { DocumentId = NewId(), ReversesDocumentId = supplierReturn.DocumentId }, cancellationToken: token);
+            countSnapshot = await stock.GetInventorySnapshotAsync(new()
+            {
+                WarehouseId = warehouse.Id, ProductId = plain.Id
+            }, cancellationToken: token);
+            var exact = await stock.PostInventoryCountAsync(Count(partialLot.LotId, 1000), cancellationToken: token);
+            Require((await bound.ListOrdinaryExpiryLotsAsync(lookup,cancellationToken:token)).Lots.Count == 0,
+                "an exact count may consume only the free portion despite a hold elsewhere");
+            await stock.ReverseDocumentAsync(new() { DocumentId = NewId(), ReversesDocumentId = exact.DocumentId }, cancellationToken: token);
         }
         finally
         {

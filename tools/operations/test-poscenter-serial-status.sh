@@ -44,7 +44,15 @@ run_serial "$work/not-created" "$windows_only" RETAIL_KKT_SERIAL_PROTOCOL=kkt2
 [[ ! -e $work/not-created ]]
 echo 'PASS: serial CLI validates before connecting, reaches the Windows driver guard without needing a host or SQLite key, and neither opens nor creates a journal.'
 
+partial_profile='Заданы параметры физической ККТ. Укажите RETAIL_KKT_DRIVER=poscenter или уберите параметры ККТ для эмулятора.'
+run_serial "$work/no-driver" "$partial_profile" RETAIL_KKT_DRIVER=
+run_serial "$work/explicit-emulator" "$partial_profile" RETAIL_KKT_DRIVER=emulator
+[[ ! -e $work/no-driver && ! -e $work/explicit-emulator ]]
+echo 'PASS: absent or emulator driver cannot substitute a journal for a hardware profile.'
+
 env -u RETAIL_SQLITE_KEY_FILE -u RETAIL_SQLCIPHER_LIBRARY -u RETAIL_SQLCIPHER_SHA256 \
+    -u RETAIL_KKT_TRANSPORT -u RETAIL_KKT_HOST -u RETAIL_KKT_PORT -u RETAIL_KKT_COM_PORT -u RETAIL_KKT_BAUD_RATE \
+    -u RETAIL_KKT_SERIAL_PROTOCOL -u RETAIL_KKT_PASSWORD -u RETAIL_KKT_TAX_SYSTEM \
     RETAIL_REGISTER_DATA="$work/emulator" RETAIL_KKT_DRIVER=emulator \
     "$dotnet" "$register" --kkt-status >"$work/emulator.json"
 python3 - "$work/emulator.json" <<'PYJSON'

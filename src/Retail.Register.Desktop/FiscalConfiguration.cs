@@ -21,6 +21,13 @@ internal sealed record FiscalConfiguration(PoscenterConnection? Connection, int?
         var driver = get("RETAIL_KKT_DRIVER")?.Trim().ToLowerInvariant();
         if (driver is null or "" or "emulator")
         {
+            // A partial hardware profile must never report an emulator status as hardware.
+            if (Has("RETAIL_KKT_TRANSPORT") || Has("RETAIL_KKT_HOST") || Has("RETAIL_KKT_PORT")
+                || Has("RETAIL_KKT_COM_PORT") || Has("RETAIL_KKT_BAUD_RATE") || Has("RETAIL_KKT_SERIAL_PROTOCOL")
+                || Has("RETAIL_KKT_PASSWORD") || Has("RETAIL_KKT_TAX_SYSTEM"))
+            {
+                throw new PoscenterException("Заданы параметры физической ККТ. Укажите RETAIL_KKT_DRIVER=poscenter или уберите параметры ККТ для эмулятора.");
+            }
             return new FiscalConfiguration(null, null, null);
         }
         if (driver != "poscenter")

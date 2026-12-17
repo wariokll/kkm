@@ -38,17 +38,19 @@ internal static partial class MarkingCheckScenario
             Id = NewId(), Name = "Legacy age fixture unit", Symbol = "шт.", SourceSystem = product.SourceSystem, SourceId = NewId()
         }, cancellationToken: token);
         await stock.AddProductAsync(product, cancellationToken: token);
-        await stock.ConfigureProductAsync(new ConfigureProductRequest
-        {
-            ProductId = product.Id, MarkingGroupId = group,
-            Profile = new ProductProfile { UnitId = unit.Id, QuantityKind = ProductQuantityKind.Piece }
-        }, cancellationToken: token);
         var warehouse = Reference("Legacy age fixture warehouse");
         await stock.AddWarehouseAsync(warehouse, cancellationToken: token);
+        // Historical untraced stock, predating assignment of the marking group on the legacy server.
         await stock.PostReceiptAsync(new PostReceiptRequest
         {
             DocumentId = NewId(), WarehouseId = warehouse.Id,
             Lines = { new ReceiptLine { ProductId = product.Id, QuantityMilli = 2000, UnitCostKopecks = 100 } }
+        }, cancellationToken: token);
+
+        await stock.ConfigureProductAsync(new ConfigureProductRequest
+        {
+            ProductId = product.Id, MarkingGroupId = group,
+            Profile = new ProductProfile { UnitId = unit.Id, QuantityKind = ProductQuantityKind.Piece }
         }, cancellationToken: token);
 
         var retail = Reference("Legacy age fixture price type");

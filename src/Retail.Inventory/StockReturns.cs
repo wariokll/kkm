@@ -36,7 +36,12 @@ internal sealed partial class PostgresInventory
                 {
                     await RequireUnmarkedReturnAsync(transaction, original, token);
                     await RequireNonCardDocumentAsync(transaction, original, token);
+                    await RequireNoPendingCashReturnAsync(transaction, original, token);
                     await RequireNoPendingEgaisReturnAsync(transaction, original, Guid.Empty, token);
+                }
+                else
+                {
+                    await RequireNotEgaisIntakeAsync(transaction, original, token);
                 }
                 await ApplyReturnAsync(transaction, id, original, customerReturn, lines, token);
                 if (customerReturn)

@@ -68,11 +68,17 @@ public sealed class LotWriteOffRecoveryLiveTests
             var piece = await AddUnit("Тестовая штука", "шт.", 0);
             await AddProduct(product, kg, ProductQuantityKind.Weighted);
             await AddProduct(racing, kg, ProductQuantityKind.Weighted);
-            await AddProduct(marked, piece, ProductQuantityKind.Piece, 8);
             var a = await Receive(location.Id, product.Id, 3500, "2099-01-15");
             var b = await Receive(location.Id, product.Id, 2250, "2001-01-15");
             await Receive(otherLocation.Id, product.Id, 5000, "2099-01-15");
+            // Real legacy lot shape: an ordinary lot received before this SKU was classified as marked.
+            // Neither UI nor RPC may allow a write-off merely because the old lot has no package trace.
+            await stock.AddProductAsync(marked, auth, cancellationToken: token);
             await Receive(location.Id, marked.Id, 2000, "2001-01-15");
+            await stock.ConfigureProductAsync(new()
+            {
+                ProductId = marked.Id, MarkingGroupId = 8, Profile = new() { UnitId = piece, QuantityKind = ProductQuantityKind.Piece }
+            }, auth, cancellationToken: token);
             await Receive(location.Id, racing.Id, 2000, "2001-01-15");
             var initial = await Balance(location.Id, product.Id);
             var otherBefore = await Balance(otherLocation.Id, product.Id);
@@ -422,11 +428,10 @@ public sealed class LotWriteOffRecoveryLiveTests
         {
             Id = Id(), Name = name, Symbol = symbol, QuantityDecimals = decimals, SourceSystem = fixture, SourceId = Id()
         }, auth, cancellationToken: token)).Id;
-        async Task AddProduct(AddReferenceRequest request, string unit, ProductQuantityKind kind, int? marking = null)
+        async Task AddProduct(AddReferenceRequest request, string unit, ProductQuantityKind kind)
         {
             await stock.AddProductAsync(request, auth, cancellationToken: token);
             var configure = new ConfigureProductRequest { ProductId = request.Id, Profile = new() { UnitId = unit, QuantityKind = kind } };
-            if (marking.HasValue) configure.MarkingGroupId = marking.Value;
             await stock.ConfigureProductAsync(configure, auth, cancellationToken: token);
         }
         async Task<string> Receive(string warehouse, string sku, long qty, string expiry) => (await stock.PostReceiptAsync(new()

@@ -49,6 +49,19 @@ internal sealed partial class PostgresInventory
         return balances;
     }
 
+    // EGAIS acceptance attaches the source-line reference to every original lot. A plain
+    // supplier return or reversal cannot update the accepted waybill/marks. Do not blanket-
+    // block transfers of the SKU: their document ID is not the original receipt ID.
+    private static async Task RequireNotEgaisIntakeAsync(NpgsqlTransaction transaction, Guid original, CancellationToken token)
+    {
+        await using var find = Command(transaction, """
+            SELECT 1 FROM inventory_movement m JOIN inventory_lot lot ON lot.id = m.lot_id
+            WHERE m.document_id = $1 AND lot.receipt_id = $1 AND lot.egais_registration_id IS NOT NULL LIMIT 1;
+            """, original);
+        if (await find.ExecuteScalarAsync(token) is not null)
+            throw Failure(StatusCode.FailedPrecondition, "An accepted EGAIS receipt cannot be changed by an ordinary reversal or supplier return.");
+    }
+
     private static async Task InitializeEgaisLotsAsync(NpgsqlTransaction transaction)
     {
         await using var check = Command(transaction, "SELECT 1 FROM inventory_schema WHERE version = 19;");

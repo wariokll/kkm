@@ -53,6 +53,7 @@ internal sealed partial class PostgresInventory
         byte[] request, CancellationToken token) =>
         PostAsync(actor, id, "inventory_count", request, null, null, async transaction =>
         {
+            await RequireOrdinaryStockProductsAsync(transaction, lines.Select(line => line.Product), token);
             await CheckStockLinesAsync(transaction, warehouse,
                 lines.Select(line => new SaleLineData(line.Product, line.CountedQuantity)).ToArray(), token);
             await using var start = Command(transaction,
@@ -127,6 +128,10 @@ internal sealed partial class PostgresInventory
     {
         if (difference > 0)
         {
+            // A whole-product count cannot assign a surplus to an untraced lot if the scope
+            // also includes packages/source lines. A selected ordinary lot is independent.
+            if (lots.Any(lot => lot.Egais is not null || lot.HasPackageTrace))
+                throw Failure(StatusCode.FailedPrecondition, "A surplus involving tracked stock requires a specialized document.");
             var lotId = line.LotId;
             if (lotId == 0)
             {
@@ -142,10 +147,14 @@ internal sealed partial class PostgresInventory
         }
         else if (difference < 0)
         {
+            // AddMovementAsync enforces package traceability and live reservations on the
+            // exact FIFO lots under this transaction. It rejects the whole count on conflict.
             var remaining = -difference;
             foreach (var lot in lots)
             {
                 var removed = Math.Min(remaining, lot.Quantity);
+                if (lot.Egais is not null)
+                    throw Failure(StatusCode.FailedPrecondition, "A shortage involving EGAIS stock requires a specialized document.");
                 await AddMovementAsync(transaction, document, lot.Id, -removed, token);
                 remaining -= removed;
                 if (remaining == 0)

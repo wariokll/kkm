@@ -144,7 +144,8 @@ internal sealed partial class StockService(PostgresInventory inventory, IRegiste
     public override async Task<SubmitRegisterSaleReply> SubmitRegisterSale(SubmitRegisterSaleRequest request, ServerCallContext context)
     {
         var id = RequiredId(request.ReceiptId, "receipt_id");
-        var register = RequirePinRegister(RequiredId(request.RegisterId, "register_id"), context);
+        var register = CheckSessionRegisterId(context, request.RegisterId,
+            requireBound: request.EgaisConfirmation is not null || request.MarkingConfirmation is not null);
         var warehouse = RequiredId(request.WarehouseId, "warehouse_id");
         var customer = OptionalId(request.CustomerId, "customer_id");
         var lines = RegisterSaleLines(request);
@@ -152,7 +153,6 @@ internal sealed partial class StockService(PostgresInventory inventory, IRegiste
         EgaisSaleConfirmation? egais = null;
         if (request.EgaisConfirmation is { } marked)
         {
-            CheckSessionRegisterId(context, request.RegisterId, requireBound: true);
             if (epoch is null || request.Pricing is null || marked.FiscalRegisterNumber.Length is 0 or > 50
                 || marked.FiscalShiftNumber <= 0 || marked.FiscalDocumentNumber <= 0)
             {
@@ -168,7 +168,6 @@ internal sealed partial class StockService(PostgresInventory inventory, IRegiste
         if (request.MarkingConfirmation is { } marking)
         {
             RequireMarkedCashSale(request);
-            CheckSessionRegisterId(context, request.RegisterId, requireBound: true);
             if (epoch is null || marking.FiscalDocumentNumber <= 0 || marking.ConfirmedAtUnixMilliseconds <= 0)
             {
                 throw Invalid("A marked sale requires a fiscal confirmation.");
@@ -208,7 +207,7 @@ internal sealed partial class StockService(PostgresInventory inventory, IRegiste
     public override Task<ReserveEgaisSaleReply> ReserveEgaisSale(ReserveEgaisSaleRequest request, ServerCallContext context)
     {
         var receipt = RequiredId(request.ReceiptId, "receipt_id");
-        var register = CheckSessionRegisterId(context, request.RegisterId);
+        var register = CheckSessionRegisterId(context, request.RegisterId, requireBound: false);
         var warehouse = RequiredId(request.WarehouseId, "warehouse_id");
         var epoch = RegisterEpoch(request.CacheEpoch) ?? throw Invalid("The register database epoch is required.");
         var reservation = RequiredId(request.ReservationId, "reservation_id");
@@ -222,21 +221,10 @@ internal sealed partial class StockService(PostgresInventory inventory, IRegiste
     public override Task<ReleaseEgaisSaleReply> ReleaseEgaisSale(ReleaseEgaisSaleRequest request, ServerCallContext context)
     {
         var receipt = RequiredId(request.ReceiptId, "receipt_id");
-        var register = CheckSessionRegisterId(context, request.RegisterId);
+        var register = CheckSessionRegisterId(context, request.RegisterId, requireBound: false);
         var epoch = RegisterEpoch(request.CacheEpoch) ?? throw Invalid("The register database epoch is required.");
         var reservation = RequiredId(request.ReservationId, "reservation_id");
         return inventory.ReleaseEgaisSaleAsync(Actor(context), receipt, register, epoch, reservation, context.CancellationToken);
-    }
-
-    private static Guid CheckSessionRegisterId(ServerCallContext context, string value, bool requireBound = false)
-    {
-        var register = RequiredId(value, "register_id");
-        var bound = context.GetHttpContext().User.FindFirst(IRegisterReceiptAuthority.RegisterClaim)?.Value;
-        if (bound is null ? requireBound : !Guid.TryParseExact(bound, "D", out var expected) || expected != register)
-        {
-            throw new RpcException(new Status(StatusCode.PermissionDenied, "This session belongs to another register."));
-        }
-        return register;
     }
 
     private static (string Code, Guid? Product)[] EgaisScans(IReadOnlyCollection<EgaisMarkScan> marks, bool requireProduct)
@@ -273,8 +261,8 @@ internal sealed partial class StockService(PostgresInventory inventory, IRegiste
     {
         var id = RequiredId(request.ReceiptId, "receipt_id");
         var original = RequiredId(request.OriginalReceiptId, "original_receipt_id");
-        var register = request.EgaisConfirmation is null && request.MarkingCodes.Count == 0 ? RequirePinRegister(RequiredId(request.RegisterId, "register_id"), context)
-            : CheckSessionRegisterId(context, request.RegisterId, requireBound: true);
+        var register = CheckSessionRegisterId(context, request.RegisterId,
+            requireBound: request.EgaisConfirmation is not null || request.MarkingCodes.Count != 0);
         ValidateEgaisReturnConfirmation(request.EgaisConfirmation);
         ValidateMarkedReturn(request, approval: false);
         if (request.EgaisTerminalOperationId.Length != 0)
@@ -305,9 +293,8 @@ internal sealed partial class StockService(PostgresInventory inventory, IRegiste
             return Actor(context);
         }
 
-        var bound = context.GetHttpContext().User.FindFirst(IRegisterReceiptAuthority.RegisterClaim)?.Value;
-        if (!Guid.TryParseExact(bound, "D", out var registerClaim) || registerClaim != register
-            || !Guid.TryParseExact(key, "D", out var keyId) || signature is not { Length: 64 })
+        RegisterSessionScope.Require(context.GetHttpContext().User, register, requireBound: true);
+        if (!Guid.TryParseExact(key, "D", out var keyId) || signature is not { Length: 64 })
         {
             throw new RpcException(new Status(StatusCode.PermissionDenied, "The receipt proof does not match this register session."));
         }
@@ -353,7 +340,7 @@ internal sealed partial class StockService(PostgresInventory inventory, IRegiste
 
         var id = RequiredId(receipt.ReceiptId, "receipt_id");
         var original = RequiredId(receipt.OriginalReceiptId, "original_receipt_id");
-        var register = RequirePinRegister(RequiredId(receipt.RegisterId, "register_id"), context);
+        var register = CheckSessionRegisterId(context, receipt.RegisterId, requireBound: false);
         var epoch = RegisterEpoch(receipt.CacheEpoch) ?? throw Invalid("The register database epoch is required.");
         ValidateEgaisReturnConfirmation(receipt.EgaisConfirmation);
         ValidateMarkedReturn(receipt, approval: true);

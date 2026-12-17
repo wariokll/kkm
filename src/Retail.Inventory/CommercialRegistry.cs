@@ -279,6 +279,7 @@ internal sealed partial class PostgresInventory
                 VatCode = row.GetString(6), IncludesVat = row.GetBoolean(7), EffectiveFrom = FormatDate(row.GetFieldValue<DateOnly>(8)),
                 DiscountBasisPoints = row.GetInt32(9)
             },
+            SupportsDiscountPreservingRevaluation = true,
             VatRate = ReadVatRate(row, 10)
         };
     }

@@ -99,6 +99,34 @@ class OperationsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pilot.evaluate(*args)
 
+    @unittest.skipUnless(os.getenv("RETAIL_OPS_INTEGRATION") == "1", "requires isolated PG17")
+    def test_pending_approvals_are_visible_before_and_after_cash_ledger_migration(self):
+        name = "retail_test_" + uuid.uuid4().hex
+        sp.run(["createdb", "-w", "-T", "template0", name], check=True)
+        self.addCleanup(sp.run, ["dropdb", "-w", name], check=True)
+        def sql(statement):
+            sp.run(["psql", "-XAtw", "-v", "ON_ERROR_STOP=1", "-d", name, "-c", statement],
+                   check=True, stdout=sp.DEVNULL)
+        sql("""
+            CREATE TABLE inventory_register_return_approval (receipt_id integer PRIMARY KEY);
+            CREATE TABLE inventory_register_return (receipt_id integer PRIMARY KEY);
+            INSERT INTO inventory_register_return_approval VALUES (1), (2);
+            INSERT INTO inventory_register_return VALUES (2);
+        """)
+        self.assertEqual(ops.open_return_approvals(name, 36), 1)
+        self.assertEqual(ops.open_cash_returns(name, 36), 0)
+        sql("""
+            CREATE TABLE inventory_register_cash_return_part (receipt_id integer, posted boolean);
+            INSERT INTO inventory_register_return_approval VALUES (3);
+            INSERT INTO inventory_register_cash_return_part VALUES (2,true), (3,false), (3,false);
+        """)
+        self.assertEqual(ops.open_return_approvals(name, 37), 2)
+        self.assertEqual(ops.open_cash_returns(name, 37), 1)
+        sql("INSERT INTO inventory_register_return VALUES (1), (3); "
+            "UPDATE inventory_register_cash_return_part SET posted = true WHERE receipt_id = 3;")
+        self.assertEqual(ops.open_return_approvals(name, 37), 0)
+        self.assertEqual(ops.open_cash_returns(name, 37), 0)
+
     @unittest.skipUnless(os.getenv("RETAIL_OPS_INTEGRATION") == "1", "requires isolated PG17 and age")
     def test_encrypted_restore(self):
         # Ephemeral test key and one random database. Never write into PGDATABASE.

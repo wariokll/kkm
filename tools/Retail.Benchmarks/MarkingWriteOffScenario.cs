@@ -67,15 +67,18 @@ internal static class MarkingWriteOffScenario
             ProductId = product.Id, MarkingGroupId = 8,
             Profile = new ProductProfile { UnitId = unit.Id, QuantityKind = ProductQuantityKind.Piece }
         }, cancellationToken: token);
-        await Receive(100);
-        await Receive(200);
+        var incoming = new AcceptedPackagesFixture(admin);
+        var fixture = new Fixture();
+        await using var host = fixture.CreateHost(port);
+        incoming.Map(host);
+        await host.StartAsync(token);
+        await incoming.ReceiveAsync(warehouse.Id, product, 8, 100, "", token, "accepted");
+        await incoming.ReceiveAsync(warehouse.Id, product, 8, 200, "", token, "rejected");
         var lots = (await Balance()).Lots;
         var firstLot = lots.Single(lot => lot.UnitCostKopecks == 100).LotId;
         var secondLot = lots.Single(lot => lot.UnitCostKopecks == 200).LotId;
         var gtin = product.Barcode.PadLeft(14, '0');
-        var fixture = new Fixture();
-        await using var host = fixture.CreateHost(port);
-        await host.StartAsync(token);
+
 
         var first = Draft("accepted", firstLot);
         await ExpectError(async () => await cashier.PrepareWriteOffAsync(first, cancellationToken: token), StatusCode.PermissionDenied);
@@ -193,11 +196,7 @@ internal static class MarkingWriteOffScenario
             ProductId = water.Id, MarkingGroupId = 13,
             Profile = new ProductProfile { UnitId = unit.Id, QuantityKind = ProductQuantityKind.Piece }
         }, cancellationToken: token);
-        await stock.PostReceiptAsync(new PostReceiptRequest
-        {
-            DocumentId = Id(), WarehouseId = warehouse.Id,
-            Lines = { new ReceiptLine { ProductId = water.Id, UnitCostKopecks = 100, QuantityMilli = 1000 } }
-        }, cancellationToken: token);
+        await incoming.ReceiveAsync(warehouse.Id, water, 13, 100, "", token, "destroyed");
         var waterBalance = new GetBalanceRequest { ProductId = water.Id, WarehouseId = warehouse.Id };
         var waterLot = (await stock.GetBalanceAsync(waterBalance, cancellationToken: token)).Lots.Single().LotId;
         var destruction = new PrepareMarkingWriteOffRequest
@@ -217,12 +216,6 @@ internal static class MarkingWriteOffScenario
         Task<GetBalanceReply> Balance() => stock.GetBalanceAsync(new GetBalanceRequest
         {
             ProductId = product.Id, WarehouseId = warehouse.Id
-        }, cancellationToken: token).ResponseAsync;
-
-        Task Receive(long cost) => stock.PostReceiptAsync(new PostReceiptRequest
-        {
-            DocumentId = Id(), WarehouseId = warehouse.Id,
-            Lines = { new ReceiptLine { ProductId = product.Id, UnitCostKopecks = cost, QuantityMilli = 1000 } }
         }, cancellationToken: token).ResponseAsync;
 
         PostTransferRequest Transfer(long lot) => new()

@@ -1,6 +1,7 @@
 using Grpc.Core;
 using Microsoft.AspNetCore.Authorization;
 using Retail.Access.V1;
+using Retail.Inventory;
 
 namespace Retail.Server.Access;
 
@@ -50,7 +51,7 @@ internal sealed partial class AccountService
     public override async Task<ProvisionRegisterTerminalReply> ProvisionRegisterTerminal(ProvisionRegisterTerminalRequest request,
         ServerCallContext context) => new()
     {
-        TerminalKey = await accounts.ChangeRegisterTerminalAsync(Actor(context), ParseUuid(request.RegisterId), true,
+        TerminalKey = await accounts.ChangeRegisterTerminalAsync(Actor(context), TerminalForAdmin(request.RegisterId, context), true,
             context.CancellationToken)
     };
 
@@ -58,9 +59,12 @@ internal sealed partial class AccountService
     public override async Task<RegisterPinAdminReply> RevokeRegisterTerminal(ProvisionRegisterTerminalRequest request,
         ServerCallContext context)
     {
-        await accounts.ChangeRegisterTerminalAsync(Actor(context), ParseUuid(request.RegisterId), false, context.CancellationToken);
+        await accounts.ChangeRegisterTerminalAsync(Actor(context), TerminalForAdmin(request.RegisterId, context), false, context.CancellationToken);
         return new RegisterPinAdminReply();
     }
+
+    private static Guid TerminalForAdmin(string id, ServerCallContext context) =>
+        RegisterSessionScope.Require(context.GetHttpContext().User, ParseUuid(id), requireBound: false);
 
     internal static bool IsPin(string pin) => pin.Length != 0 && pin.All(char.IsAsciiDigit);
     internal static bool IsTerminalKey(string key) => key.Length == 64 && key.All(char.IsAsciiHexDigit);

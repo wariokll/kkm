@@ -58,6 +58,7 @@ internal sealed partial class PostgresInventory
             SELECT id, manager_id, manager_login, cashier_id, request
             FROM inventory_register_return_approval WHERE receipt_id = $1;
             """, id);
+        RegisterReturnApproval? existing = null;
         await using (var row = await lookup.ExecuteReaderAsync(token))
         {
             if (await row.ReadAsync(token))
@@ -68,63 +69,81 @@ internal sealed partial class PostgresInventory
                     throw Failure(StatusCode.AlreadyExists, "The receipt already has a different approval.");
                 }
 
-                return ReturnApproval(row.GetGuid(0), manager, row.GetString(2), cashier, receipt);
+                existing = ReturnApproval(row.GetGuid(0), manager, row.GetString(2), cashier, receipt);
             }
         }
 
         await using var posted = Command(transaction, "SELECT 1 FROM inventory_register_return WHERE receipt_id = $1;", id);
         if (await posted.ExecuteScalarAsync(token) is not null)
         {
-            throw Failure(StatusCode.AlreadyExists, "The return has already been posted. Refresh the register queue.");
+            return existing ?? throw Failure(StatusCode.AlreadyExists, "The return has already been posted. Refresh the register queue.");
         }
 
-        await RequireOriginalRegisterAsync(transaction, original, register, token);
-        await CheckReturnSourceAsync(transaction, original, "customer_return", token);
-        if (marking.Count > 0)
+        if (existing is not null)
         {
-            if (await FindPendingMarkedReturnApprovalAsync(transaction, manager, cashier, original, receipt, token) is { } pending)
-            {
-                return pending;
-            }
-            await ReserveMarkedReturnAsync(transaction, id, original, receipt, lines, token);
+            // A pre-upgrade approval may not have had its cash amounts checked.
+            await CheckRegisterCashReturnAsync(transaction, id, original, receipt, lines, token);
+            return existing;
         }
-        else if (egais is null)
-        {
-            await RequireUnmarkedReturnAsync(transaction, original, token);
-            await RequireUnmarkedReversalAsync(transaction, original, token, lines);
-            if (await ReadOriginalEgaisSaleAsync(transaction, original, token) is { } egaisSale)
-            {
-                await CheckEgaisReturnAmountsAsync(transaction, original, egaisSale, receipt, lines, token);
-            }
-        }
-        else
-        {
-            await RequireUnmarkedReturnAsync(transaction, original, token);
-            await CheckEgaisReturnAsync(transaction, original, receipt, lines, token);
-        }
-        foreach (var line in lines)
-        {
-            var lots = await ReadReturnLotsAsync(transaction, original, line.Product, customerReturn: true, token);
-            if (lots.Count == 0 || lots.Sum(lot => lot.Available) < line.Quantity)
-            {
-                throw Failure(StatusCode.FailedPrecondition, "The approved quantity exceeds the remaining returnable stock.");
-            }
 
-            if (line.Quantity % QuantityStep(lots[0].QuantityDecimals) != 0)
+        try
+        {
+            await RequireOriginalRegisterAsync(transaction, original, register, token);
+            await CheckReturnSourceAsync(transaction, original, "customer_return", token);
+            if (marking.Count > 0)
             {
-                throw Failure(StatusCode.InvalidArgument, "The approved quantity does not match the measurement unit.");
+                if (await FindPendingMarkedReturnApprovalAsync(transaction, manager, cashier, original, receipt, token) is { } pending)
+                {
+                    return pending;
+                }
+                await ReserveMarkedReturnAsync(transaction, id, original, receipt, lines, token);
             }
-        }
-        await CheckRegisterCardRefundAsync(transaction, id, original, lines, receipt, token);
+            else if (egais is null)
+            {
+                await RequireUnmarkedReturnAsync(transaction, original, token);
+                await RequireUnmarkedReversalAsync(transaction, original, token, lines);
+                if (await ReadOriginalEgaisSaleAsync(transaction, original, token) is { } egaisSale)
+                {
+                    await CheckEgaisReturnAmountsAsync(transaction, original, egaisSale, receipt, lines, token);
+                }
+            }
+            else
+            {
+                await RequireUnmarkedReturnAsync(transaction, original, token);
+                await CheckEgaisReturnAsync(transaction, original, receipt, lines, token);
+            }
+            foreach (var line in lines)
+            {
+                var lots = await ReadReturnLotsAsync(transaction, original, line.Product, customerReturn: true, token);
+                if (lots.Count == 0 || lots.Sum(lot => lot.Available) < line.Quantity)
+                {
+                    throw Failure(StatusCode.FailedPrecondition, "The approved quantity exceeds the remaining returnable stock.");
+                }
 
-        var approvalId = Guid.CreateVersion7();
-        await using var save = Command(transaction, """
-            INSERT INTO inventory_register_return_approval(id, receipt_id, cashier_id, manager_id, manager_login, request)
-            VALUES ($1, $2, $3, $4, $5, $6);
-            """, approvalId, id, cashier, manager, login, payload);
-        await save.ExecuteNonQueryAsync(token);
-        await audit.AppendAsync(transaction, manager, "register.return_approved", id, token);
-        return ReturnApproval(approvalId, manager, login, cashier, receipt);
+                if (line.Quantity % QuantityStep(lots[0].QuantityDecimals) != 0)
+                {
+                    throw Failure(StatusCode.InvalidArgument, "The approved quantity does not match the measurement unit.");
+                }
+            }
+            await CheckRegisterCardRefundAsync(transaction, id, original, lines, receipt, token);
+
+            var approvalId = Guid.CreateVersion7();
+            await using var save = Command(transaction, """
+                INSERT INTO inventory_register_return_approval(id, receipt_id, cashier_id, manager_id, manager_login, request)
+                VALUES ($1, $2, $3, $4, $5, $6);
+                """, approvalId, id, cashier, manager, login, payload);
+            await save.ExecuteNonQueryAsync(token);
+            await CheckRegisterCashReturnAsync(transaction, id, original, receipt, lines, token);
+            await audit.AppendAsync(transaction, manager, "register.return_approved", id, token);
+            return ReturnApproval(approvalId, manager, login, cashier, receipt);
+        }
+        catch (RpcException rejection) when (cardRefund is null && egais is null && marking.Count == 0
+            && rejection.StatusCode is StatusCode.InvalidArgument or StatusCode.NotFound or StatusCode.FailedPrecondition)
+        {
+            // We held the write gate, found no earlier approval, and this transaction rolls back.
+            // Unlike a timeout this is an explicit refusal, not an unknown fiscal outcome.
+            throw new RpcException(rejection.Status, new Metadata { { "retail-cash-approval", "not-issued" } });
+        }
     }, token);
 
     private static async Task<Guid> RequireReturnApprovalAsync(NpgsqlTransaction transaction, Guid cashier, Guid id, Guid register,

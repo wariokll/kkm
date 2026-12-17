@@ -52,14 +52,17 @@ internal static class CipherMaintenance
             if (ExistsQuery(fiscal, "SELECT 1 FROM fiscal_emulator_shift WHERE z_report IS NULL;"))
                 return ShiftOpen;
 
+            const string optionalCashIntent = "pending_cash_return_approval";
+            var seen = new HashSet<string>(StringComparer.Ordinal);
             using (var query = stock.CreateCommand())
             {
                 query.CommandText = "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'pending_*' ORDER BY name;";
                 using var rows = query.ExecuteReader();
-                foreach (var expected in Pending)
-                    if (!rows.Read() || rows.GetString(0) != expected) return Unknown;
-                if (rows.Read()) return Unknown;
+                while (rows.Read()) seen.Add(rows.GetString(0));
             }
+            if (seen.Remove(optionalCashIntent) && ExistsQuery(stock, "SELECT 1 FROM pending_cash_return_approval LIMIT 1;"))
+                return PendingWork;
+            if (!seen.SetEquals(Pending)) return Unknown;
             foreach (var table in Pending)
                 if (ExistsQuery(stock, $"SELECT 1 FROM {table} LIMIT 1;")) return PendingWork;
 

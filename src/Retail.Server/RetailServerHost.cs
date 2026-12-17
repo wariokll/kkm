@@ -105,6 +105,8 @@ internal static class RetailServerHost
         builder.Services.AddInventory();
 
         await using var app = builder.Build();
+        // Both normal and migration-only starts must refuse a future schema before any subsystem writes.
+        await InventorySchema.CheckStartupAsync(app.Services.GetRequiredService<NpgsqlDataSource>());
         await app.Services.GetRequiredService<PostgresAuditJournal>().InitializeAsync();
         await app.Services.GetRequiredService<AccountStore>().InitializeAsync(app.Configuration);
         await app.Services.GetRequiredService<PostgresEventStore>().InitializeAsync();

@@ -73,6 +73,14 @@ def collect(database, volume, port, free_mib, queue, queue_age, max_recent_failu
         "audit_head_ok": int(info["audit_head_ok"]), **recent(database)
     }
     alerts = list(info["alerts"])
+    if info["schema"] >= 13:
+        data["return_approvals_awaiting_reconciliation"] = retail_ops.open_return_approvals(database, info["schema"])
+        if data["return_approvals_awaiting_reconciliation"]:
+            alerts.append("return_approvals_awaiting_reconciliation")
+    if info["schema"] >= 37:
+        data["cash_refunds_awaiting_reconciliation"] = retail_ops.open_cash_returns(database, info["schema"])
+        if data["cash_refunds_awaiting_reconciliation"]:
+            alerts.append("cash_refunds_awaiting_reconciliation")
     if data["eligible_queue_age_s"] > queue_age:
         alerts.append("gis_queue_stale")
     if data["integration_failures_15m"] > max_recent_failures:

@@ -43,6 +43,7 @@ internal static class RevaluationScenario
         };
         await commercial.AddVatRateAsync(vat, cancellationToken: token);
         var original = Price(product.Id, 600);
+        original.DiscountBasisPoints = 1250;
         await commercial.SetProductPriceAsync(original, cancellationToken: token);
         var document = Revalue(Change(product.Id, 510, original.Id), Change(second.Id, 120));
         await ExpectErrorAsync(commercial.PostRevaluationAsync(document, cancellationToken: token).ResponseAsync,
@@ -63,7 +64,7 @@ internal static class RevaluationScenario
             "posted document and old and new prices");
         var quote = await QuoteAsync(product.Id);
         Require(quote.Price.Id == revision.Lines[0].NewPriceId && quote.Price.AmountKopecks == 510
-            && quote.Price.IncludesVat && quote.VatRate.Id == vat.Id, "new price is effective immediately on the chosen date");
+            && quote.Price.DiscountBasisPoints == 1250 && quote.Price.IncludesVat && quote.VatRate.Id == vat.Id, "new price is effective immediately on the chosen date");
         Require((await QuoteAsync(product.Id, "2035-01-14")).Price.Equals(original)
             && (await QuoteAsync(second.Id)).Price.AmountKopecks == 120, "previous day and second changed product");
 
@@ -72,7 +73,7 @@ internal static class RevaluationScenario
             StatusCode.Aborted);
         var secondRevaluation = Revalue(Change(product.Id, 400, quote.Price.Id));
         await commercial.PostRevaluationAsync(secondRevaluation, cancellationToken: token);
-        Require((await QuoteAsync(product.Id)).Price.AmountKopecks == 400, "latest same-day document prevails");
+        Require((await QuoteAsync(product.Id)).Price is { AmountKopecks: 400, DiscountBasisPoints: 1250 }, "latest same-day document prevails");
         var reversedFirst = await ReverseAsync(document.DocumentId);
         Require((await QuoteAsync(product.Id)).Price.AmountKopecks == 400
             && (await QuoteAsync(second.Id)).Price.Equals(secondPrice), "older reversal preserves a later change");

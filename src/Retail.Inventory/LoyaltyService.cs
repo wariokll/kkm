@@ -33,7 +33,7 @@ internal sealed class LoyaltyService(PostgresInventory inventory) : Loyalty.Loya
     {
         var lines = StockService.RegisterSaleLines(request);
         var id = RequiredId(request.ReceiptId, "receipt_id");
-        var register = RequirePinRegister(RequiredId(request.RegisterId, "register_id"), context);
+        var register = CheckSessionRegisterId(context, request.RegisterId, requireBound: false);
         RequiredId(request.WarehouseId, "warehouse_id");
         return inventory.ReserveBonusPaymentAsync(Actor(context), id, register, request, lines, context.CancellationToken);
     }
@@ -41,7 +41,7 @@ internal sealed class LoyaltyService(PostgresInventory inventory) : Loyalty.Loya
     [Authorize(Roles = "admin,cashier")]
     public override Task<BonusPaymentReservation> ReleaseBonusPayment(ReleaseBonusPaymentRequest request, ServerCallContext context) =>
         inventory.ReleaseBonusPaymentAsync(Actor(context), RequiredId(request.ReservationId, "reservation_id"),
-            RequiredId(request.ReceiptId, "receipt_id"), RequirePinRegister(RequiredId(request.RegisterId, "register_id"), context),
+            RequiredId(request.ReceiptId, "receipt_id"), CheckSessionRegisterId(context, request.RegisterId, requireBound: false),
             StockService.RegisterEpoch(request.CacheEpoch) ?? throw Invalid("The register database epoch is required."),
             context.CancellationToken);
 

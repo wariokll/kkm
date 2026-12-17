@@ -254,6 +254,12 @@ jobs:
             cat journal.log
             exit 1
           fi
+          if ! RETAIL_CASH_REPORT_LAB=disposable-loopback RetailReports__Connection="$ConnectionStrings__Journal" \
+            dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- cash-return-report http://127.0.0.1:5080 \
+            tools/Retail.BackOffice/bin/Release/net10.0/Retail.BackOffice.dll; then
+            cat journal.log
+            exit 1
+          fi
           if ! dotnet run --project tools/Retail.Benchmarks -c Release --no-build -- card-crash http://127.0.0.1:5080; then
             cat journal.log
             exit 1

@@ -55,6 +55,8 @@ public sealed class LotLabelLiveTests
         {
             Id = Id(), Name = "Учебная штука", Symbol = "шт", QuantityDecimals = 0, SourceSystem = "lot-label-fixture", SourceId = Id()
         },adminHeaders,cancellationToken:token);
+        // A pre-classification lot still has no ordinary-label entitlement once the SKU is regulated.
+        await Receive(first.Id,regulated.Id,1000,date);
         await stock.ConfigureProductAsync(new()
         {
             ProductId = regulated.Id, MarkingGroupId = 8,
@@ -62,7 +64,6 @@ public sealed class LotLabelLiveTests
         },adminHeaders,cancellationToken:token);
         await Receive(first.Id,plain.Id,1200,"2032-05-01");
         var selectedReceipt = await Receive(first.Id,plain.Id,2450,date);
-        await Receive(first.Id,regulated.Id,1000,date);
         await Receive(other.Id,plain.Id,3000,date);
         var before = await Balance(first.Id,plain.Id);
         var beforeOther = await Balance(other.Id,plain.Id);

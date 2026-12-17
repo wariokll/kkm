@@ -86,6 +86,23 @@ internal static class ReceptionScenario
         Check((await desk.PostInvoiceAsync(post, cancellationToken: token)).Status == "reversed"
             && (await Balance()).QuantityMilli == 0, "a repeat cannot repost a reversed receipt");
 
+        // A missing regulatory flag on the supplier invoice cannot override the mapped catalog card.
+        var unit = await stock.AddMeasurementUnitAsync(new() { Id = Id(), Name = "Fixture unit", Symbol = "л",
+            QuantityDecimals = 3, SourceSystem = "reception_test", SourceId = Id() }, cancellationToken: token);
+        await stock.ConfigureProductAsync(new()
+        {
+            ProductId = product, Profile = new() { UnitId = unit.Id, QuantityKind = ProductQuantityKind.Weighted,
+                Alcohol = new() { Kind = "fixture", ProductKindCode = "000", VolumeMilliliters = 1000 } }
+        }, cancellationToken: token);
+        var unmappedCategory = invoice.Clone();
+        unmappedCategory.Id = Id();
+        unmappedCategory.SupplierReference = Id();
+        await desk.SubmitInvoiceAsync(unmappedCategory, cancellationToken: token);
+        await ExpectAsync(desk.PostInvoiceAsync(new() { Id = unmappedCategory.Id }, cancellationToken: token).ResponseAsync,
+            StatusCode.FailedPrecondition);
+        Check((await Balance()).QuantityMilli == 0 &&
+            (await desk.GetReceiptAsync(new() { Id = unmappedCategory.Id }, cancellationToken: token)).StockDocumentId.Length == 0,
+            "supplier receipt remains unposted for an alcohol profile alone");
         Console.WriteLine("Reception: role gate, supplier mapping, idempotency, exact stock and regulatory gate passed.");
 
         async Task<ReceptionDesk.ReceptionDeskClient> Employee(string role)

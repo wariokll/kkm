@@ -87,6 +87,14 @@ class RegisterReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "shift is open"):
             update.verify_quiet(self.data)
 
+    def test_optional_cash_return_intent_blocks_maintenance(self):
+        update.verify_quiet(self.data)  # pre-upgrade schema 14
+        self.execute(self.stock, "CREATE TABLE pending_cash_return_approval(id int);")
+        update.verify_quiet(self.data)
+        self.execute(self.stock, "INSERT INTO pending_cash_return_approval VALUES(1);")
+        with self.assertRaisesRegex(ValueError, "pending"):
+            update.verify_quiet(self.data)
+
     def test_all_known_queues_checked(self):
         for table in update.PENDING:
             self.execute(self.stock, f"INSERT INTO {table} VALUES(1);")

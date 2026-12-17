@@ -286,6 +286,9 @@ def prepare(root, package, digest, recipient, identity):
     before = retail_ops.summary(database)
     if before["schema"] != active["schema"] or before["pending"] or before["review"]:
         raise ValueError("Active schema differs or pending/review integrations need reconciliation")
+    if (retail_ops.open_return_approvals(database, before["schema"])
+            or retail_ops.open_cash_returns(database, before["schema"])):
+        raise ValueError("Outstanding register return approvals or cash refunds need reconciliation before updating")
     future = uuid.uuid4().hex
     target = root / "releases" / future
     target.mkdir(mode=0o700)
@@ -334,6 +337,9 @@ def change(root, future, rollback):
         raise ValueError("Active release changed; do not activate or roll back")
     for item, path in [(old, old_path), (new, new_path)]:
         database_is_quiet(item["database"])
+        if (retail_ops.open_return_approvals(item["database"], item["schema"])
+                or retail_ops.open_cash_returns(item["database"], item["schema"])):
+            raise ValueError("Outstanding register return approvals or cash refunds need reconciliation before switching deployments")
         if not executable(path, rid()).is_file():
             raise ValueError("Server executable missing in controlled deployment directory")
     if fingerprint(old["database"]) != state["source_stamp"] or fingerprint(new["database"]) != state["staged_stamp"]:

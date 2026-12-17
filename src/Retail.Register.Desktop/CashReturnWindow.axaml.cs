@@ -16,6 +16,7 @@ public partial class CashReturnWindow : Window
     private readonly Dictionary<string, CashReturnQuantity> _selected = new(StringComparer.Ordinal);
     private CashReturnSource? _source;
     private RegisterReturnApproval? _approval;
+    private CashApprovalIntent? _cashIntent;
     private CashReceipt? _egaisDraft;
     private CashReceipt? _resumingEgais;
     private Guid _operation = Guid.CreateVersion7();
@@ -43,6 +44,32 @@ public partial class CashReturnWindow : Window
             SaveReturn.IsEnabled = true;
             ReturnMessage.Text = $"Исходный чек {savedReturn.OriginalReceiptId:N}.";
         }
+        else if (cache.ReadCashApprovalIntent(session.Origin, session.User.Id) is { } intent)
+        {
+            ShowCashIntent(cache, session, intent);
+        }
+    }
+
+    private void ShowCashIntent(StockCache cache, RegisterSession session, CashApprovalIntent intent)
+    {
+        _cashIntent = intent;
+        var body = intent.Request.Receipt;
+        _operation = Guid.Parse(body.ReceiptId);
+        _source = cache.FindCashReturnSource(session.Origin, body.OriginalReceiptId);
+        _selected.Clear();
+        foreach (var line in body.Lines)
+        {
+            _selected.Add(line.ProductId, new CashReturnQuantity(line.ProductId, line.QuantityMilli));
+        }
+        FindReceiptPanel.IsVisible = ReturnQuantityPanel.IsVisible = ReturnMarksPanel.IsVisible = RemoveReturnSelection.IsVisible = false;
+        ReturnLines.ItemsSource = body.Lines.Select(line => new ReturnRow(null,
+            $"{_source?.Items.FirstOrDefault(x => x.Original.Product.Id == line.ProductId)?.Original.Product.Name ?? line.ProductId} · {Number(line.QuantityMilli)}")).ToArray();
+        ShowTotal(body.TotalKopecks - body.BonusPaymentKopecks, body.BonusPaymentKopecks, false);
+        SaveReturn.Content = "Продолжить согласование";
+        SaveReturn.IsEnabled = _source is not null;
+        ReturnMessage.Text = $"Сохранён возврат {body.ReceiptId} к чеку {body.OriginalReceiptId}. "
+            + (_source is null ? "Исходный чек недоступен. Требуется сверка по номеру возврата."
+                : $"Продолжите с менеджером {intent.ManagerLogin}. Новый возврат создавать не нужно.");
     }
 
     private async void OnOpenReceiptPad(object? sender, RoutedEventArgs args)
@@ -240,6 +267,7 @@ public partial class CashReturnWindow : Window
         _saving = true;
         IsEnabled = false;
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        bool firstCashApprovalAttempt = false;
         try
         {
             var lines = _selected.Values.ToArray();
@@ -301,8 +329,19 @@ public partial class CashReturnWindow : Window
                     }
 
                     var approvedReceipt = _egaisDraft ?? _savedReturn;
-                    var request = approvedReceipt is { } saved ? StockCache.ReturnApprovalRequest(saved)
-                        : StockCache.ReturnApprovalRequest(_operation, _source!, context.Session.User.Id, lines);
+                    var request = _cashIntent?.Request ?? (approvedReceipt is { } saved ? StockCache.ReturnApprovalRequest(saved)
+                        : StockCache.ReturnApprovalRequest(_operation, _source!, context.Session.User.Id, lines));
+                    if (approvedReceipt is null && _source?.Receipt is { TerminalOperationId: null, EgaisSale: null, Marking: null })
+                    {
+                        if (_cashIntent is { } pendingIntent && pendingIntent.ManagerId != manager.User.Id)
+                        {
+                            ReturnMessage.Text = $"Продолжите с менеджером {pendingIntent.ManagerLogin}. Номер возврата: {_operation}.";
+                            return;
+                        }
+                        var intent = _cashIntent ?? new CashApprovalIntent(manager.User.Id, manager.User.Login, request);
+                        firstCashApprovalAttempt = context.Cache.RememberCashApprovalIntent(context.Session.Origin, intent);
+                        ShowCashIntent(context.Cache, context.Session, intent);
+                    }
                     _requestedApproval = true;
                     _approval = await manager.ApproveReturnAsync(request, limit.Token);
                     if (request.Receipt.MarkingCodes.Count > 0)
@@ -363,7 +402,21 @@ public partial class CashReturnWindow : Window
         }
         catch (RpcException problem)
         {
-            ReturnMessage.Text = problem.StatusCode switch
+            if (firstCashApprovalAttempt && _cashIntent is { } intent && problem.Trailers.GetValue("retail-cash-approval") == "not-issued")
+            {
+                context.Cache.ForgetRejectedCashApprovalIntent(context.Session.Origin, intent.Request);
+                _cashIntent = null;
+                ResetApproval();
+                FindReceiptPanel.IsVisible = ReturnQuantityPanel.IsVisible = RemoveReturnSelection.IsVisible = true;
+                SaveReturn.Content = "Подтвердить и оформить";
+                _selected.Clear();
+                ShowLines();
+                ReturnMessage.Text = "Сервер отклонил возврат до фискализации. Проверьте сумму, количество и цены исходного чека.";
+                return;
+            }
+            ReturnMessage.Text = _cashIntent is not null && problem.StatusCode is not StatusCode.Unauthenticated
+                ? $"Согласование не завершено. Продолжите с тем же номером {_operation} и менеджером {_cashIntent.ManagerLogin}."
+                : problem.StatusCode switch
             {
                 StatusCode.Unauthenticated => "Сеанс менеджера завершён. Подтвердите возврат заново по PIN.",
                 StatusCode.PermissionDenied => "Возврат подтверждает другой сотрудник с ролью менеджера.",

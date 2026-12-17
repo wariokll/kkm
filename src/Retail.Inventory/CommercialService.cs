@@ -89,6 +89,10 @@ internal sealed class CommercialService(PostgresInventory inventory) : Commercia
             RequiredId(request.PriceTypeId, "price_type_id"), Date(request.AsOf, "as_of"), context.CancellationToken);
 
     [Authorize(Roles = "admin,stock_clerk")]
+    public override Task<DocumentReply> PostDiscountPreservingRevaluation(PostRevaluationRequest request, ServerCallContext context) =>
+        PostRevaluation(request, context);
+
+    [Authorize(Roles = "admin,stock_clerk")]
     public override Task<DocumentReply> PostRevaluation(PostRevaluationRequest request, ServerCallContext context)
     {
         var id = RequiredId(request.DocumentId, "document_id");

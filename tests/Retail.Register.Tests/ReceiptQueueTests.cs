@@ -1,6 +1,7 @@
 using Grpc.Core;
 using Microsoft.Data.Sqlite;
 using Retail.Access.V1;
+using Retail.Inventory.V1;
 using Xunit;
 
 namespace Retail.Register.Tests;
@@ -14,6 +15,30 @@ public sealed class ReceiptQueueTests : IDisposable
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _file, Pooling = false }.ToString());
         connection.Open();
         return connection;
+    }
+
+    [Fact]
+    public void CashApprovalIntentSurvivesRestartWithoutReallocatingTheOperation()
+    {
+        var request = new ApproveRegisterReturnRequest
+        {
+            CashierId = Guid.NewGuid().ToString(),
+            Receipt = new SubmitRegisterReturnRequest { ReceiptId = Guid.CreateVersion7().ToString(),
+                OriginalReceiptId = Guid.NewGuid().ToString(), TotalKopecks = 83, VatKopecks = 8 }
+        };
+        var intent = new CashApprovalIntent(Guid.NewGuid().ToString(), "manager", request);
+        Assert.True(new StockCache(_file).RememberCashApprovalIntent(Origin, intent));
+        var reopened = new StockCache(_file);
+        Assert.Equal(intent, reopened.ReadCashApprovalIntent(Origin, request.CashierId));
+        Assert.False(reopened.RememberCashApprovalIntent(Origin, intent));
+        Assert.Null(reopened.ReadCashApprovalIntent(Origin, "another cashier"));
+        var changed = request.Clone();
+        changed.Receipt.ReceiptId = Guid.CreateVersion7().ToString();
+        Assert.Throws<InvalidDataException>(() => reopened.RememberCashApprovalIntent(Origin, intent with { Request = changed }));
+        reopened.ForgetRejectedCashApprovalIntent(Origin, changed);
+        Assert.Equal(intent, reopened.ReadCashApprovalIntent(Origin, request.CashierId));
+        reopened.ForgetRejectedCashApprovalIntent(Origin, request);
+        Assert.Null(reopened.ReadCashApprovalIntent(Origin, request.CashierId));
     }
 
     [Fact]

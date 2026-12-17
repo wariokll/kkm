@@ -279,6 +279,15 @@ internal static class EgaisInboxScenario
                 await stock.AddProductAsync(volume, cancellationToken: token);
                 await commercial.AddCounterpartyAsync(supplier, cancellationToken: token);
 
+                // Simulate an existing untraced lot before the first EGAIS receipt classifies this item.
+                var legacy = Reference("Pre-EGAIS warehouse");
+                await stock.AddWarehouseAsync(legacy, cancellationToken: token);
+                await stock.PostReceiptAsync(new PostReceiptRequest
+                {
+                    DocumentId = NewId(), WarehouseId = legacy.Id,
+                    Lines = { new ReceiptLine { ProductId = bottle.Id, QuantityMilli = 1000, UnitCostKopecks = 8500 } }
+                }, cancellationToken: token);
+
                 var receipt = new PostEgaisReceiptRequest
                 {
                     Connection = Connection, ActId = differences.Id, WarehouseId = warehouse.Id, SupplierId = supplier.Id,
@@ -327,6 +336,11 @@ internal static class EgaisInboxScenario
                     && (await ReadAct(differences.Id)).StockReceiptId == documentId
                     && (await Get(differences.WaybillId)).Summary.Act.StockReceiptId == documentId,
                     "concurrent employees get one linked stock receipt");
+                await ExpectErrorAsync(stock.ReverseDocumentAsync(new() { DocumentId = NewId(), ReversesDocumentId = documentId },
+                    cancellationToken: token).ResponseAsync, StatusCode.FailedPrecondition);
+                await ExpectErrorAsync(stock.PostSupplierReturnAsync(new() { DocumentId = NewId(), OriginalDocumentId = documentId,
+                    Lines = { new SaleLine { ProductId = volume.Id, QuantityMilli = 750 } } },
+                    cancellationToken: token).ResponseAsync, StatusCode.FailedPrecondition);
                 var document = await stock.GetDocumentAsync(new GetDocumentRequest { DocumentId = documentId }, cancellationToken: token);
                 var receivedFrom = await stock.GetDocumentCounterpartyAsync(new GetDocumentCounterpartyRequest { DocumentId = documentId },
                     cancellationToken: token);
@@ -385,11 +399,18 @@ internal static class EgaisInboxScenario
                     && (await Post(identical)) is { Duplicate: true } repeated && repeated.DocumentId == documentId
                     && (await Balance(bottle.Id, warehouse.Id)).QuantityMilli == 1000,
                     "contradictory supplier responses require review without a second movement");
-                await stock.PostTransferAsync(new PostTransferRequest
+                var transfer = new PostTransferRequest
                 {
                     DocumentId = NewId(), FromWarehouseId = warehouse.Id, ToWarehouseId = destination.Id,
                     Lines = { new StockMovementLine { ProductId = bottle.Id, QuantityMilli = 1000, LotId = bottles.Lots.Single().LotId } }
-                }, cancellationToken: token);
+                };
+                await stock.PostTransferAsync(transfer, cancellationToken: token);
+                await stock.ReverseDocumentAsync(new() { DocumentId = NewId(), ReversesDocumentId = transfer.DocumentId }, cancellationToken: token);
+                Require((await Balance(bottle.Id, destination.Id)).QuantityMilli == 0 &&
+                    (await Balance(bottle.Id, warehouse.Id)).Lots.Single().EgaisForm2Id == "FB-E1",
+                    "reversing an unreserved transfer preserves the EGAIS source line");
+                transfer.DocumentId = NewId();
+                await stock.PostTransferAsync(transfer, cancellationToken: token);
                 Require((await Balance(bottle.Id, destination.Id)).Lots.Single() is { EgaisForm2Id: "FB-E1", EgaisWaybillLine: "1" },
                     "a stock transfer preserves the EGAIS lot reference");
                 Require((await CheckMarks(warehouse.Id, new EgaisMarkScan { Code = acceptedMark })).Marks.Single()
@@ -397,10 +418,16 @@ internal static class EgaisInboxScenario
                     && (await CheckMarks(destination.Id, new EgaisMarkScan { Code = acceptedMark })).Marks.Single()
                     .Status == EgaisMarkStatus.Available, "a complete lot transfer moves mark availability to its new warehouse");
 
-                await stock.PostReceiptAsync(new PostReceiptRequest
+                // Bring in the historical non-EGAIS lot. A new ordinary receipt must now fail.
+                await ExpectErrorAsync(stock.PostReceiptAsync(new PostReceiptRequest
                 {
                     DocumentId = NewId(), WarehouseId = warehouse.Id,
-                    Lines = { new ReceiptLine { ProductId = bottle.Id, QuantityMilli = 1000, UnitCostKopecks = 8500 } }
+                    Lines = { new ReceiptLine { ProductId = bottle.Id, QuantityMilli = 1000 } }
+                }, cancellationToken: token).ResponseAsync, StatusCode.FailedPrecondition);
+                await stock.PostTransferAsync(new()
+                {
+                    DocumentId = NewId(), FromWarehouseId = legacy.Id, ToWarehouseId = warehouse.Id,
+                    Lines = { new StockMovementLine { ProductId = bottle.Id, QuantityMilli = 1000 } }
                 }, cancellationToken: token);
                 var full = receipt.Clone();
                 full.ActId = accept.Id;

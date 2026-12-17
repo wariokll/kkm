@@ -113,14 +113,18 @@ internal static class CatalogSyncScenario
             Require(cache.FindCatalogPrice(register.Origin, product.Id, type.Id, date)!.Price.AmountKopecks == price.AmountKopecks
                 && cache.FindCatalogPrice(register.Origin, product.Id, type.Id, date.AddDays(-1))!.VatRate.Id == vat.Id,
                 "price and VAT history remain accessible");
+            var ordinary = Reference("Кофе без маркировки");
+            ordinary.Barcode = DemoCatalog.BarcodeFor(RandomNumberGenerator.GetInt32(1, 1_000_000_000));
+            await stock.AddProductAsync(ordinary, cancellationToken: token);
+            await register.SyncCatalogAsync(cache, token);
             await stock.PostReceiptAsync(new PostReceiptRequest
             {
                 DocumentId = NewId(), WarehouseId = warehouse.Id,
-                Lines = { new ReceiptLine { ProductId = product.Id, QuantityMilli = 2000 } }
+                Lines = { new ReceiptLine { ProductId = ordinary.Id, QuantityMilli = 2000 } }
             }, cancellationToken: token);
             await register.SyncAsync(cache, warehouse.Id, token);
             Require(cache.HasCatalogStockSnapshot(register.Origin, warehouse.Id)
-                && cache.FindCatalogStock(register.Origin, warehouse.Id, product.Barcode).Single().QuantityMilli == 2000,
+                && cache.FindCatalogStock(register.Origin, warehouse.Id, ordinary.Barcode).Single().QuantityMilli == 2000,
                 "catalog combines with independent stock cursor");
             Console.WriteLine("Catalog synchronization checks passed: paging, initial and incremental sync, independent stock, prices and reversals.");
 

@@ -22,6 +22,9 @@ class OfflineUpdateTests(unittest.TestCase):
                     "database": "retail_drill_test"}
         self.info = {"version": self.new["version"], "previous_version": self.old["version"],
                      "schema": self.new["schema"], "previous_schema": self.old["schema"], "rid": update.rid()}
+        approvals = patch("retail_update.retail_ops.open_return_approvals", return_value=0)
+        self.approvals = approvals.start()
+        self.addCleanup(approvals.stop)
         self.active = self.root / "active.json"
         update.write(self.active, self.old)
 
@@ -110,6 +113,50 @@ class OfflineUpdateTests(unittest.TestCase):
         backup.assert_not_called()
         self.assertEqual(list((self.root / "releases").iterdir()), [])
         self.assertEqual(update.read(self.active), self.old)
+
+
+    @patch("retail_update.database_is_quiet")
+    @patch("retail_update.retail_ops.summary")
+    @patch("retail_update.retail_ops.open_cash_returns", return_value=2)
+    @patch("retail_update.stage")
+    def test_pending_refunds_stop_prepare_before_snapshot(self, stage, pending, summary, _):
+        self.old["schema"] = 37
+        update.write(self.active, self.old)
+        summary.return_value = {"schema": 37, "pending": 0, "review": 0}
+        with self.assertRaisesRegex(ValueError, "cash refunds"):
+            update.prepare(self.root, self.root / "zip", "0" * 64, "age", self.root / "key")
+        pending.assert_called_once_with("retail", 37)
+        stage.assert_not_called()
+        self.assertEqual(update.read(self.active), self.old)
+
+    @patch("retail_update.database_is_quiet")
+    @patch("retail_update.retail_ops.summary")
+    @patch("retail_update.retail_ops.open_cash_returns")
+    @patch("retail_update.stage")
+    def test_pre37_approval_blocks_prepare_before_package(self, stage, cash, summary, _):
+        self.old["schema"] = 36
+        update.write(self.active, self.old)
+        summary.return_value = {"schema": 36, "pending": 0, "review": 0}
+        self.approvals.return_value = 1
+        with self.assertRaisesRegex(ValueError, "return approvals"):
+            update.prepare(self.root, self.root / "zip", "0" * 64, "age", self.root / "key")
+        self.approvals.assert_called_once_with("retail", 36)
+        cash.assert_not_called()
+        stage.assert_not_called()
+        self.assertEqual(update.read(self.active), self.old)
+
+    @patch("retail_update.database_is_quiet")
+    @patch("retail_update.retail_ops.open_cash_returns", side_effect=[0, 1])
+    @patch("retail_update.fingerprint")
+    def test_pending_refunds_stop_switch_without_writing_pointer(self, fingerprint, pending, _):
+        self.old["schema"], self.new["schema"] = 36, 37
+        update.write(self.active, self.old)
+        self.prepared()
+        with self.assertRaisesRegex(ValueError, "cash refunds"):
+            update.change(self.root, self.new["generation"], rollback=False)
+        self.assertEqual(update.read(self.active), self.old)
+        self.assertEqual(pending.call_count, 2)
+        fingerprint.assert_not_called()
 
 
 if __name__ == "__main__":

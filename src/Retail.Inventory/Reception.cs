@@ -212,7 +212,7 @@ internal sealed partial class PostgresInventory
             foreach (var line in request.Lines)
             {
                 await using var lookup = Command(transaction, """
-                    SELECT p.id, p.egais_alcohol OR p.requires_egais_mark OR p.requires_marking OR p.marking_group_id > 0
+                    SELECT p.id
                     FROM inventory_reception_product m JOIN inventory_product p ON p.id = m.product_id
                     WHERE m.supplier_id = $1 AND m.supplier_sku = $2;
                     """, supplier, line.SupplierSku);
@@ -220,10 +220,6 @@ internal sealed partial class PostgresInventory
                 if (!await row.ReadAsync(token))
                 {
                     throw Failure(StatusCode.FailedPrecondition, "At least one supplier item does not map to the product catalog.");
-                }
-                if (row.GetBoolean(1))
-                {
-                    throw Failure(StatusCode.FailedPrecondition, "A mapped product requires the regulated reception workflow.");
                 }
                 stock.Lines.Add(new ReceiptLine
                 {
@@ -240,6 +236,8 @@ internal sealed partial class PostgresInventory
             }
 
             var lines = stock.Lines.Select(StockService.ReadReceiptLine).ToArray();
+            // Validate even when this invoice would link to an existing byte-identical stock document.
+            await RequireOrdinaryStockProductsAsync(transaction, lines.Select(line => line.Item.Product), token);
             await PostInTransactionAsync(transaction, actor, id, "receipt", stock.ToByteArray(), null, supplier,
                 tx => ApplyReceiptAsync(tx, id, warehouse, lines, null, token), token);
             await using var posted = Command(transaction,

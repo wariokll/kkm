@@ -1,5 +1,6 @@
 using System.Globalization;
 using Retail.Inventory.V1;
+using Retail.Pricing;
 
 namespace Retail.BackOffice.Desktop;
 
@@ -62,9 +63,10 @@ internal sealed class Draft(DraftInput input)
     {
         PriceTypeId = input.PriceType, EffectiveFrom = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
     };
+    internal bool RequiresDiscountPreservation { get; private set; }
     private readonly HashSet<string> products = [];
 
-    internal void Add(Scan row, ProductDetails product, InventorySnapshot? snapshot = null, ProductPrice? price = null)
+    internal void Add(Scan row, ProductDetails product, InventorySnapshot? snapshot = null, GetProductPriceReply? quote = null)
     {
         if (!products.Add(product.Id))
             throw new FormatException($"Товар «{product.Name}» повторяется. Проверьте количества и штрихкоды.");
@@ -110,13 +112,21 @@ internal sealed class Draft(DraftInput input)
                 Preview.Add($"{title}   ·   списать {row.Quantity / 1000m:0.###} по FIFO");
                 break;
             case Operation.Revalue:
-                if (price is null || price.Id == "") throw new FormatException("Не найдена действующая цена.");
+                if (quote?.Price is not { Id.Length: > 0 } price || quote.VatRate is not { } vat)
+                    throw new FormatException("Нет действующей цены или ставки НДС для расчёта.");
+                if (price.DiscountBasisPoints != 0 && !quote.SupportsDiscountPreservingRevaluation)
+                    throw new FormatException("Сервер не подтвердил сохранение скидки. Обновите сервер перед переоценкой.");
+                RequiresDiscountPreservation |= price.DiscountBasisPoints != 0;
+                decimal PerUnit(long amount) => RegisterLinePricing.Calculate(amount, 1000, price.IncludesVat,
+                    vat.RateBasisPoints, price.DiscountBasisPoints).Total / 100m;
                 Revalue.DocumentId = Id;
                 Revalue.Lines.Add(new RevaluationLine
                 {
                     ProductId = product.Id, ExpectedPriceId = price.Id, AmountKopecks = row.Cost!.Value
                 });
-                Preview.Add($"{title}   ·   {price.AmountKopecks / 100m:N2} → {row.Cost / 100m:N2} ₽   с {Revalue.EffectiveFrom}");
+                Preview.Add($"{title}   ·   базовая цена {price.AmountKopecks / 100m:N2} → {row.Cost / 100m:N2} ₽" +
+                    $"   ·   скидка {price.DiscountBasisPoints / 100m:0.##}% сохраняется" +
+                    $"   ·   к оплате за единицу {PerUnit(price.AmountKopecks):N2} → {PerUnit(row.Cost.Value):N2} ₽ с {Revalue.EffectiveFrom}");
                 break;
         }
     }

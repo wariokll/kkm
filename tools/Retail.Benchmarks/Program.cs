@@ -138,6 +138,15 @@ if (args is ["cash-sales", var cashEndpoint] && Uri.TryCreate(cashEndpoint, UriK
     return 0;
 }
 
+if (args is ["cash-return-report", var reportEndpoint, var backOfficeDllPath]
+    && Uri.TryCreate(reportEndpoint, UriKind.Absolute, out var reportAddress))
+{
+    if (!reportAddress.IsLoopback || Environment.GetEnvironmentVariable("RETAIL_CASH_REPORT_LAB") != "disposable-loopback")
+        throw new ArgumentException("The cash report scenario uses only a disposable loopback fixture.");
+    await CashSaleScenario.RunAsync(reportAddress, Path.GetFullPath(backOfficeDllPath));
+    return 0;
+}
+
 if (args is ["card-crash", var crashEndpoint] && Uri.TryCreate(crashEndpoint, UriKind.Absolute, out var crashAddress))
 {
     await CardCrashScenario.RunAsync(crashAddress);

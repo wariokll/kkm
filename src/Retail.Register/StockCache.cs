@@ -23,6 +23,13 @@ public sealed partial class StockCache
         using var transaction = connection.BeginTransaction(deferred: false);
         using var schema = connection.CreateCommand();
         schema.Transaction = transaction;
+        schema.CommandText = "PRAGMA user_version;";
+        var version = (long)schema.ExecuteScalar()!;
+        if (version < 0 || version > CurrentSchemaVersion)
+        {
+            throw new UnsupportedStockCacheSchemaException(version);
+        }
+
         schema.CommandText = """
             CREATE TABLE IF NOT EXISTS stock_cursor (
                 server TEXT NOT NULL, warehouse TEXT NOT NULL, epoch TEXT NOT NULL,
@@ -42,8 +49,6 @@ public sealed partial class StockCache
             CREATE INDEX IF NOT EXISTS cached_stock_alias_product ON cached_stock_alias(server, warehouse, product);
             """;
         schema.ExecuteNonQuery();
-        schema.CommandText = "PRAGMA user_version;";
-        var version = (long)schema.ExecuteScalar()!;
         if (version == 0)
         {
             schema.CommandText = """

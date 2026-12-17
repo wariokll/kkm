@@ -59,6 +59,7 @@ internal sealed partial class PostgresInventory
                 Guid previousId;
                 string vatCode;
                 bool includesVat;
+                int discountBasisPoints;
                 await using (var row = await lookup.ExecuteReaderAsync(token))
                 {
                     if (!await row.ReadAsync(token))
@@ -69,6 +70,7 @@ internal sealed partial class PostgresInventory
                     previousId = row.GetGuid(row.GetOrdinal("id"));
                     vatCode = row.GetString(row.GetOrdinal("vat_code"));
                     includesVat = row.GetBoolean(row.GetOrdinal("includes_vat"));
+                    discountBasisPoints = row.GetInt32(row.GetOrdinal("discount_basis_points"));
                 }
 
                 if (line.ExpectedPrice is { } expected && previousId != expected)
@@ -79,9 +81,9 @@ internal sealed partial class PostgresInventory
                 var priceId = Guid.CreateVersion7();
                 await using var publish = Command(transaction, """
                     INSERT INTO inventory_product_price (id, product_id, price_type_id, source_system, source_id,
-                        amount_kopecks, vat_code, includes_vat, effective_from, revaluation_id, previous_price_id)
-                    VALUES ($1, $2, $3, 'local', $1::text, $4, $5, $6, $7, $8, $9);
-                    """, priceId, line.Product, priceType, line.AmountKopecks, vatCode, includesVat, effectiveFrom, id, previousId);
+                        amount_kopecks, vat_code, includes_vat, effective_from, revaluation_id, previous_price_id, discount_basis_points)
+                    VALUES ($1, $2, $3, 'local', $1::text, $4, $5, $6, $7, $8, $9, $10);
+                    """, priceId, line.Product, priceType, line.AmountKopecks, vatCode, includesVat, effectiveFrom, id, previousId, discountBasisPoints);
                 await publish.ExecuteNonQueryAsync(token);
             }
         }, token);

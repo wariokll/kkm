@@ -115,16 +115,18 @@ internal static partial class MarkingCheckScenario
 
         var warehouse = Reference("Marking fixture warehouse");
         await stock.AddWarehouseAsync(warehouse, cancellationToken: token);
-        await stock.PostReceiptAsync(new PostReceiptRequest
-        {
-            DocumentId = NewId(), WarehouseId = warehouse.Id,
-            Lines = { new ReceiptLine { ProductId = milk.Id, QuantityMilli = 1000, UnitCostKopecks = 100 } }
-        }, cancellationToken: token);
-        await stock.PostReceiptAsync(new PostReceiptRequest
-        {
-            DocumentId = NewId(), WarehouseId = warehouse.Id,
-            Lines = { new ReceiptLine { ProductId = milk.Id, QuantityMilli = 2000, UnitCostKopecks = 200 } }
-        }, cancellationToken: token);
+        var incoming = new AcceptedPackagesFixture(admin);
+        await using var gis = incoming.CreateHost();
+        await gis.StartAsync(token);
+        await incoming.ReceiveAsync(warehouse.Id, milk, 8, 100, "", token, "busy-on-pay");
+        await incoming.ReceiveAsync(warehouse.Id, milk, 8, 200, "", token, "released-by-cancel", "spare");
+        var tracedReceipt = (await stock.GetBalanceAsync(new() { ProductId = milk.Id, WarehouseId = warehouse.Id },
+            cancellationToken: token)).Lots.Single(lot => lot.UnitCostKopecks == 100).ReceiptDocumentId;
+        await ExpectError(async () => await stock.ReverseDocumentAsync(new() { DocumentId = NewId(), ReversesDocumentId = tracedReceipt },
+            cancellationToken: token), StatusCode.FailedPrecondition, "ordinary reversal cannot undo an accepted marked shipment");
+        await ExpectError(async () => await stock.PostSupplierReturnAsync(new() { DocumentId = NewId(), OriginalDocumentId = tracedReceipt,
+            Lines = { new SaleLine { ProductId = milk.Id, QuantityMilli = 1000 } } }, cancellationToken: token),
+            StatusCode.FailedPrecondition, "ordinary supplier return cannot remove a traced package");
         var sale = new PostSaleRequest
         {
             DocumentId = NewId(), WarehouseId = warehouse.Id,
@@ -227,7 +229,7 @@ internal static partial class MarkingCheckScenario
                     date, serial => Code(serial).DataMatrix, token);
             }
 
-            await VerifyOrdinaryLotHoldAsync(channel, stock, commercial, products[0], milk, retail.Id, vat.Code,
+            await VerifyOrdinaryLotHoldAsync(channel, stock, commercial, incoming, products[0], milk, retail.Id, vat.Code,
                 Code("ordinary-expiry-hold").DataMatrix, token);
 
             var ambiguous = Reference("Second SKU with the same GTIN");
@@ -244,11 +246,24 @@ internal static partial class MarkingCheckScenario
             await session.SyncCatalogAsync(cache, token);
             Require(cache.FindCatalogProduct(session.Origin, milk.Barcode)?.MarkingGroupId == 0,
                 "explicit group clearing arrives via incremental catalog synchronization");
-            var posted = await stock.PostSaleAsync(sale, cancellationToken: token);
-            Require(!posted.Duplicate, "group clearing restores ordinary sale and refusal did not post a stock movement");
+            var tracedSnapshot = await stock.GetInventorySnapshotAsync(new()
+            {
+                WarehouseId = warehouse.Id, ProductId = milk.Id
+            }, cancellationToken: token);
+            foreach (var counted in new[] { 0L, 2000L })
+            {
+                await ExpectError(async () => await stock.PostInventoryCountAsync(new()
+                {
+                    DocumentId = NewId(), WarehouseId = warehouse.Id, CacheEpoch = tracedSnapshot.CacheEpoch,
+                    Lines = { new InventoryCountLine { ProductId = milk.Id, LotId = tracedSnapshot.Balance.Lots.Single().LotId,
+                        CountedQuantityMilli = counted, ExpectedRevision = tracedSnapshot.Revision } }
+                }, cancellationToken: token), StatusCode.FailedPrecondition, "ordinary count cannot mutate a traced lot after reclassification");
+            }
+            await ExpectError(async () => await stock.PostSaleAsync(sale, cancellationToken: token),
+                StatusCode.FailedPrecondition, "clearing the catalog flag does not erase the lot's package trace");
             await ExpectPaymentBlock(() => cache.SaveCashSaleAsync(restored, warehouse.Id, session.User, 1590, fiscal, token));
             Require((await stock.GetBalanceAsync(new GetBalanceRequest { WarehouseId = warehouse.Id, ProductId = milk.Id },
-                cancellationToken: token)).QuantityMilli == 0, "marked sale, refund and resale reconcile with the later ordinary sale");
+                cancellationToken: token)).QuantityMilli == 1000, "marked sale, refund and resale leave one traced package");
 
             async Task<bool> TryScan()
             {

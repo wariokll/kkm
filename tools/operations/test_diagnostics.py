@@ -16,6 +16,9 @@ class DiagnosticsTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.status = self.root / "private-fiscal.json"
+        approvals = patch("retail_diagnostics.retail_ops.open_return_approvals", return_value=0)
+        self.approvals = approvals.start()
+        self.addCleanup(approvals.stop)
 
     def test_extract_and_sanitize(self):
         self.status.write_text(json.dumps({
@@ -69,8 +72,26 @@ class DiagnosticsTests(unittest.TestCase):
     @patch("retail_diagnostics.recent")
     def test_warning(self, recent, health):
         recent.return_value = {"eligible_queue_age_s": 400, "integration_failures_15m": 4}
-        health.return_value = {"schema": 38, "tcp": True, "free_mib": 1000, "pending": 1, "review": 0,
+        health.return_value = {"schema": 36, "tcp": True, "free_mib": 1000, "pending": 1, "review": 0,
                                "audit_head_ok": True, "alerts": []}
         data = diag.collect("demo", self.root, 5080, 30, 100, 300, 3, self.status)
         self.assertEqual(set(data["alerts"]), {"gis_queue_stale", "gis_failure_rate", "fiscal_snapshot_invalid"})
         self.assertIn("retail_integration_failures_15m 4", diag.prometheus(data))
+
+
+    @patch("retail_diagnostics.retail_ops.health")
+    @patch("retail_diagnostics.recent")
+    @patch("retail_diagnostics.retail_ops.open_cash_returns", return_value=2)
+    def test_only_aggregate_pending_refunds_are_reported(self, pending, recent, health):
+        recent.return_value = {"eligible_queue_age_s": 0, "integration_failures_15m": 0}
+        health.return_value = {"schema": 37, "tcp": True, "free_mib": 1000, "pending": 0, "review": 0,
+                               "audit_head_ok": True, "alerts": []}
+        self.approvals.return_value = 3
+        data = diag.collect("demo", self.root, 5080, 30, 100, 300, 3)
+        self.approvals.assert_called_once_with("demo", 37)
+        pending.assert_called_once_with("demo", 37)
+        self.assertEqual(data["metrics"]["cash_refunds_awaiting_reconciliation"], 2)
+        self.assertEqual(data["metrics"]["return_approvals_awaiting_reconciliation"], 3)
+        self.assertEqual(data["alerts"], ["return_approvals_awaiting_reconciliation",
+                                          "cash_refunds_awaiting_reconciliation"])
+        self.assertNotIn("receipt_id", json.dumps(data))

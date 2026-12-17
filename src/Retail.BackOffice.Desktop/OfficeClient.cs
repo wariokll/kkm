@@ -143,10 +143,10 @@ internal sealed partial class OfficeClient : IAsyncDisposable
             var snapshot = input.Kind == Operation.Count
                 ? await StockApi.GetInventorySnapshotAsync(new() { WarehouseId = input.Warehouse, ProductId = product.Id }, Call)
                 : null;
-            var price = input.Kind == Operation.Revalue ? (await Pricing.GetProductPriceAsync(new()
+            var price = input.Kind == Operation.Revalue ? await Pricing.GetProductPriceAsync(new()
             {
                 ProductId = product.Id, PriceTypeId = input.PriceType, AsOf = draft.Revalue.EffectiveFrom
-            }, Call)).Price : null;
+            }, Call) : null;
             draft.Add(row, product, snapshot, price);
         }
         return draft;
@@ -160,8 +160,20 @@ internal sealed partial class OfficeClient : IAsyncDisposable
             Operation.Count => await StockApi.PostInventoryCountAsync(draft.Count, Call),
             Operation.Receipt => await StockApi.PostReceiptAsync(draft.Receipt, Call),
             Operation.WriteOff => await StockApi.PostWriteOffAsync(draft.WriteOff, Call),
+            Operation.Revalue when draft.RequiresDiscountPreservation => await PostDiscountedAsync(draft),
             Operation.Revalue => await Pricing.PostRevaluationAsync(draft.Revalue, Call),
             _ => throw new FormatException("Выберите операцию.")
         };
+    }
+
+    private async Task<DocumentReply> PostDiscountedAsync(Draft draft)
+    {
+        // The server can change between preview and post. Never retry a discounted document
+        // through the legacy method when the serving endpoint lacks the guarantee.
+        try { return await Pricing.PostDiscountPreservingRevaluationAsync(draft.Revalue, Call); }
+        catch (RpcException error) when (error.StatusCode == StatusCode.Unimplemented)
+        {
+            throw new FormatException("Этот сервер не поддерживает переоценку с сохранением скидки. Проверьте UUID перед повтором.", error);
+        }
     }
 }

@@ -118,6 +118,7 @@ internal sealed partial class PostgresInventory
                     await CheckEgaisReturnAmountsAsync(transaction, original, egaisSale, returnReceipt, lines, token);
                 }
                 await CheckRegisterCardRefundAsync(transaction, id, original, lines, returnReceipt, token);
+                await CheckRegisterCashReturnAsync(transaction, id, original, returnReceipt, lines, token);
                 var document = await PostInTransactionAsync(transaction, actor, id, "customer_return", request, null, null,
                     async posted =>
                     {
@@ -139,6 +140,10 @@ internal sealed partial class PostgresInventory
                                 : Guid.Parse(returnReceipt.EgaisTerminalOperationId);
                             await WriteRegisterCardRefundAsync(posted, id, operation, original, refund.AmountKopecks, token);
                         }
+                        await using var keepEvidence = Command(posted, """
+                            UPDATE inventory_register_cash_return_part SET posted = true WHERE receipt_id = $1 AND NOT posted;
+                            """, id);
+                        await keepEvidence.ExecuteNonQueryAsync(token);
                         await AdjustSaleBonusAsync(posted, actor, id, original, reverseSale: false, token);
                     }, token, returnOf: original, markedReturn: returnReceipt.MarkingFiscal is not null);
                 await audit.AppendAsync(transaction, manager, "register.return.approval_used", id, token);
@@ -191,8 +196,9 @@ internal sealed partial class PostgresInventory
 
             await using var link = original is { } returned
                 ? Command(transaction, """
-                    INSERT INTO inventory_register_return (receipt_id, register_id, cashier_id, original_receipt_id)
-                    VALUES ($1, $2, $3, $4);
+                    INSERT INTO inventory_register_return (receipt_id, register_id, cashier_id, original_receipt_id, cash_parts_recorded)
+                    VALUES ($1, $2, $3, $4, EXISTS (
+                        SELECT 1 FROM inventory_register_cash_return_part WHERE receipt_id = $1 AND posted));
                     """, id, register, actor, returned)
                 : Command(transaction, """
                     INSERT INTO inventory_register_sale (receipt_id, register_id, cashier_id) VALUES ($1, $2, $3);

@@ -73,6 +73,13 @@ internal sealed partial class PostgresInventory
         NpgsqlTransaction transaction, Guid original, SubmitRegisterSaleRequest sale, SaleLineData[] requested,
         RegisterEgaisReturnConfirmation? egais, CancellationToken token, IReadOnlyList<RegisterMarkingCode>? marking = null)
     {
+        var returned = await ReadReturnedQuantitiesAsync(transaction, original, token);
+        return SumRegisterReturnAmounts(RegisterReturnLineAmounts(sale, requested, returned, egais, marking));
+    }
+
+    private static async Task<Dictionary<Guid, long>> ReadReturnedQuantitiesAsync(NpgsqlTransaction transaction, Guid original,
+        CancellationToken token)
+    {
         await using var already = Command(transaction, """
             SELECT lot.product_id, sum(move.quantity_milli)::bigint FROM inventory_document AS doc
             JOIN inventory_movement AS move ON move.document_id = doc.id
@@ -89,16 +96,48 @@ internal sealed partial class PostgresInventory
             }
         }
 
+        return returned;
+    }
+
+    private static (long Total, long Vat, long Discount, long Bonus) SumRegisterReturnAmounts(IEnumerable<RegisterReturnLineAmount> lines)
+    {
+        long total = 0, vat = 0, discount = 0, bonus = 0;
+        foreach (var line in lines)
+        {
+            total += line.Total;
+            vat += line.Vat;
+            discount += line.Discount;
+            bonus += line.Bonus;
+        }
+        return (total, vat, discount, bonus);
+    }
+
+    private sealed record RegisterReturnLineAmount(Guid Product, long Before, long Quantity, long Total, long Vat, long Discount, long Bonus);
+
+    private static IEnumerable<RegisterReturnLineAmount> RegisterReturnLineAmounts(SubmitRegisterSaleRequest sale,
+        SaleLineData[] requested, Dictionary<Guid, long> returned, RegisterEgaisReturnConfirmation? egais = null,
+        IReadOnlyList<RegisterMarkingCode>? marking = null)
+    {
         var quantities = sale.Lines.ToDictionary(line => Guid.Parse(line.ProductId), line => line.QuantityMilli);
+        if (sale.Pricing is null || sale.Pricing.Lines.Count != quantities.Count)
+        {
+            throw Failure(StatusCode.FailedPrecondition, "Original receipt has no complete recorded prices. Reconcile manually.");
+        }
         var pricing = sale.Pricing.Lines.ToDictionary(line => Guid.Parse(line.ProductId));
+        // Ordinary sales store the spent bonus on the receipt, not its lines. Allocate in the same
+        // original pricing order used by the register and the server's loyalty ledger.
+        var bonusByProduct = new Dictionary<Guid, long>();
+        long gross = sale.Pricing.Lines.Sum(cost => cost.TotalKopecks), previous = 0;
+        foreach (var cost in sale.Pricing.Lines)
+        {
+            bonusByProduct.Add(Guid.Parse(cost.ProductId), sale.EgaisConfirmation is not null ? cost.BonusPaymentKopecks
+                : AllocateBonus(sale.BonusCard?.PaymentKopecks ?? 0, previous, cost.TotalKopecks, gross));
+            previous += cost.TotalKopecks;
+        }
         var returnedMarks = egais?.Marks.Select(mark => mark.Code).ToHashSet(StringComparer.Ordinal);
         var originalMarks = sale.EgaisConfirmation?.Marks.ToLookup(mark => Guid.Parse(mark.ProductId), mark => mark.Code);
         var sourceCodes = sale.MarkingConfirmation?.Marks.ToLookup(mark => Guid.Parse(mark.Scan.ProductId), mark => mark.Scan.DataMatrix);
         var returnedCodes = marking?.Select(mark => mark.DataMatrix).ToHashSet(StringComparer.Ordinal);
-        long total = 0;
-        long vat = 0;
-        long discount = 0;
-        long bonus = 0;
         foreach (var line in requested)
         {
             var before = returned.GetValueOrDefault(line.Product);
@@ -107,34 +146,32 @@ internal sealed partial class PostgresInventory
                 throw Failure(StatusCode.FailedPrecondition, "The quantity exceeds the remaining amount for the original receipt.");
             }
 
-            var cost = pricing[line.Product];
+            if (!pricing.TryGetValue(line.Product, out var cost))
+            {
+                throw Failure(StatusCode.FailedPrecondition, "No original price for the returned product.");
+            }
             if (returnedCodes is not null && sourceCodes?.Contains(line.Product) == true)
             {
                 var marked = MarkedReturnedAmounts(cost.TotalKopecks, cost.VatKopecks, cost.DiscountKopecks,
                     sourceCodes[line.Product].ToArray(), returnedCodes);
-                total += marked.Total;
-                vat += marked.Vat;
-                discount += marked.Discount;
+                yield return new(line.Product, before, line.Quantity, marked.Total, marked.Vat, marked.Discount, 0);
                 continue;
             }
             if (returnedMarks is not null && originalMarks?.Contains(line.Product) == true)
             {
                 var marked = EgaisReturnedAmounts(cost.TotalKopecks, cost.VatKopecks, cost.DiscountKopecks,
                     originalMarks[line.Product], returnedMarks);
-                total += marked.Total;
-                vat += marked.Vat;
-                discount += marked.Discount;
+                yield return new(line.Product, before, line.Quantity, marked.Total, marked.Vat, marked.Discount, 0);
                 continue;
             }
             var after = before + line.Quantity;
             var totalBefore = Portion(cost.TotalKopecks, before, units);
             var totalAfter = Portion(cost.TotalKopecks, after, units);
-            total += totalAfter - totalBefore;
-            vat += Portion(cost.VatKopecks, totalAfter, cost.TotalKopecks) - Portion(cost.VatKopecks, totalBefore, cost.TotalKopecks);
-            discount += Portion(cost.DiscountKopecks, after, units) - Portion(cost.DiscountKopecks, before, units);
-            bonus += Portion(cost.BonusPaymentKopecks, totalAfter, cost.TotalKopecks) - Portion(cost.BonusPaymentKopecks, totalBefore, cost.TotalKopecks);
+            yield return new(line.Product, before, line.Quantity, totalAfter - totalBefore,
+                Portion(cost.VatKopecks, totalAfter, cost.TotalKopecks) - Portion(cost.VatKopecks, totalBefore, cost.TotalKopecks),
+                Portion(cost.DiscountKopecks, after, units) - Portion(cost.DiscountKopecks, before, units),
+                Portion(bonusByProduct[line.Product], totalAfter, cost.TotalKopecks) - Portion(bonusByProduct[line.Product], totalBefore, cost.TotalKopecks));
         }
-        return (total, vat, discount, bonus);
     }
 
     private static async Task WriteRegisterCardRefundAsync(NpgsqlTransaction transaction, Guid id, Guid operation, Guid original, long amount,

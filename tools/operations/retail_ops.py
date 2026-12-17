@@ -40,6 +40,39 @@ def summary(db):
     return data
 
 
+def refund_count(db, sql):
+    result = sp.run(["psql", "-XAtw", "-v", "ON_ERROR_STOP=1", "-d", db, "-c", sql],
+                    check=True, stdout=sp.PIPE, stderr=sp.DEVNULL, timeout=30)
+    value = result.stdout.strip()
+    if not value.isdigit():
+        raise ValueError("Could not verify outstanding register returns")
+    return int(value)
+
+
+def open_return_approvals(db, schema):
+    """Include approvals created before the explicit cash allocation ledger."""
+    if type(schema) is not int or schema < 1:
+        raise ValueError("Invalid inventory schema for refund reconciliation")
+    if schema < 13:
+        return 0
+    return refund_count(db, """
+        SELECT count(*) FROM public.inventory_register_return_approval AS approval
+        WHERE NOT EXISTS (SELECT 1 FROM public.inventory_register_return AS posted
+                          WHERE posted.receipt_id = approval.receipt_id);
+    """)
+
+
+def open_cash_returns(db, schema):
+    """Count return approvals still awaiting reconciliation, not historical rows."""
+    if type(schema) is not int or schema < 1:
+        raise ValueError("Invalid inventory schema for refund reconciliation")
+    if schema < 37:
+        return 0
+    return refund_count(db, """
+        SELECT count(DISTINCT receipt_id) FROM public.inventory_register_cash_return_part WHERE NOT posted;
+    """)
+
+
 def sha256(file):
     digest = hashlib.sha256()
     for chunk in iter(lambda: file.read(1024 * 1024), b""):

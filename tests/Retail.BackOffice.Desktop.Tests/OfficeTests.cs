@@ -57,9 +57,18 @@ public class OfficeTests
     public void RevaluationLocksPreviousPrice()
     {
         var draft = new Draft(new(Operation.Revalue, "w", "", "retail", "", ""));
-        draft.Add(Scan.Read("12345678;12.34", Operation.Revalue).Single(), new() { Id = "a" }, price: new() { Id = "version" });
+        draft.Add(Scan.Read("12345678;12.34", Operation.Revalue).Single(), new() { Id = "a" }, quote: new()
+        {
+            SupportsDiscountPreservingRevaluation = true,
+            Price = new() { Id = "version", AmountKopecks = 1000, IncludesVat = false, DiscountBasisPoints = 1250 },
+            VatRate = new() { RateBasisPoints = 2000 }
+        });
         Assert.Equal("version", draft.Revalue.Lines.Single().ExpectedPriceId);
         Assert.Equal(1234, draft.Revalue.Lines.Single().AmountKopecks);
+        Assert.True(draft.RequiresDiscountPreservation);
+        var preview = Assert.Single(draft.Preview);
+        Assert.Contains($"скидка {12.5m:0.##}% сохраняется", preview);
+        Assert.Contains($"за единицу {10.50m:N2} → {12.96m:N2} ₽", preview);
     }
 
     [Theory]

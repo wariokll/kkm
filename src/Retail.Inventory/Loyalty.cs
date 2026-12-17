@@ -221,6 +221,27 @@ internal sealed partial class PostgresInventory
             }
         }
 
+        // The register can submit approved returns out of order. Restore the exact
+        // paid bonus and remove accrual on the actual cash returned, not on a
+        // hypothetical prefix of the returned quantities.
+        var cashParts = new Dictionary<Guid, (long Quantity, long Total, long Bonus)>();
+        if (original.EgaisConfirmation is null && original.MarkingConfirmation is null && original.CardPayment is null)
+        {
+            await using var evidence = Command(transaction, """
+                SELECT part.product_id, sum(part.quantity_milli)::bigint, sum(part.total_kopecks)::bigint, sum(part.bonus_kopecks)::bigint
+                FROM inventory_register_cash_return_part part
+                JOIN inventory_document posted ON posted.id = part.receipt_id
+                WHERE part.original_id = $1 AND part.posted
+                    AND NOT EXISTS (SELECT 1 FROM inventory_document WHERE reverses = posted.id)
+                GROUP BY part.product_id;
+                """, sale);
+            await using var rows = await evidence.ExecuteReaderAsync(token);
+            while (await rows.ReadAsync(token))
+            {
+                cashParts.Add(rows.GetGuid(0), (rows.GetInt64(1), rows.GetInt64(2), rows.GetInt64(3)));
+            }
+        }
+
         var total = original.Pricing.Lines.Sum(line => line.TotalKopecks);
         long previous = 0;
         long refundedCash = 0;
@@ -228,15 +249,31 @@ internal sealed partial class PostgresInventory
         foreach (var line in original.Pricing.Lines)
         {
             var product = Guid.Parse(line.ProductId);
-            var amount = originalMarks?.Contains(product) == true
-                ? RegisterLinePricing.EgaisReturnedAmounts(line.TotalKopecks, line.VatKopecks, line.DiscountKopecks, originalMarks[product], returnedMarks).Total
-                : RegisterLinePricing.Portion(line.TotalKopecks, returned.GetValueOrDefault(product), quantities[product]);
             var lineBonus = original.EgaisConfirmation is not null ? line.BonusPaymentKopecks
                 : RegisterLinePricing.AllocateBonus(paid, previous, line.TotalKopecks, total);
-            var restoredLine = RegisterLinePricing.Portion(lineBonus, amount, line.TotalKopecks);
-            restored += restoredLine;
-            refundedCash += amount - restoredLine;
             previous += line.TotalKopecks;
+            var count = returned.GetValueOrDefault(product);
+            if (!cashParts.TryGetValue(product, out var exact))
+            {
+                var amount = originalMarks?.Contains(product) == true
+                    ? RegisterLinePricing.EgaisReturnedAmounts(line.TotalKopecks, line.VatKopecks, line.DiscountKopecks, originalMarks[product], returnedMarks).Total
+                    : RegisterLinePricing.Portion(line.TotalKopecks, count, quantities[product]);
+                var restoredLine = RegisterLinePricing.Portion(lineBonus, amount, line.TotalKopecks);
+                restored += restoredLine;
+                refundedCash += amount - restoredLine;
+                continue;
+            }
+
+            var exactCash = exact.Total - exact.Bonus;
+            var remainingCash = line.TotalKopecks - lineBonus - exactCash;
+            var remainingBonus = lineBonus - exact.Bonus;
+            // Pre-migration receipts and stock-only documents lack exact line
+            // allocations. Preserve the quantity-based estimate for those alone,
+            // bounded by the residual cash/bonus, with exact closure at full return.
+            var approximate = RegisterLinePricing.Portion(line.TotalKopecks, count - exact.Quantity, quantities[product]);
+            var approximateBonus = RegisterLinePricing.Portion(lineBonus, approximate, line.TotalKopecks);
+            refundedCash += exactCash + (count == quantities[product] ? remainingCash : Math.Min(remainingCash, approximate - approximateBonus));
+            restored += exact.Bonus + (count == quantities[product] ? remainingBonus : Math.Min(remainingBonus, approximateBonus));
         }
 
         var cash = total - paid;

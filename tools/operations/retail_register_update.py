@@ -37,6 +37,7 @@ PENDING = (
     "pending_card_sale", "pending_egais_sale", "pending_egais_return",
     "pending_marking_cash_sale", "pending_bonus_payment", "pending_catalog",
 )
+OPTIONAL_CASH_INTENT = "pending_cash_return_approval"  # additive to stock schema 14
 STOCK = "stock-cache.db"
 FISCAL = "fiscal-emulator.db"
 TERMINAL = "card-terminal-emulator.db"
@@ -168,9 +169,11 @@ def verify_quiet(data):
             row[0] for row in stock.execute("SELECT name FROM sqlite_schema WHERE type='table'")
             if row[0].startswith("pending_")
         }
-        if seen != set(PENDING):
+        if seen - {OPTIONAL_CASH_INTENT} != set(PENDING):
             raise ValueError("Register queue schema is unknown")
-        for table in PENDING:
+        for table in (*PENDING, OPTIONAL_CASH_INTENT):
+            if table not in seen:
+                continue
             # Closed constant allowlist only.
             if any_row(stock, f"SELECT 1 FROM {table} LIMIT 1"):
                 raise ValueError("Register has pending work")

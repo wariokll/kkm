@@ -122,6 +122,10 @@ public sealed class RegisterApplication : Application
             {
                 desktop.MainWindow = ErrorWindow("Настройки ККТ", failure.Message);
             }
+            catch (UnsupportedStockCacheSchemaException failure)
+            {
+                desktop.MainWindow = ErrorWindow("Кассовая база не открылась", failure.Message);
+            }
             catch (Microsoft.Data.Sqlite.SqliteException) when (RegisterDatabase.EncryptionEnabled)
             {
                 desktop.MainWindow = ErrorWindow("Кассовая база не открылась",

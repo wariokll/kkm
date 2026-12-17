@@ -9,10 +9,11 @@ namespace Retail.Inventory;
 internal sealed partial class PostgresInventory(NpgsqlDataSource dataSource, PostgresAuditJournal audit, MarkedSaleExpiry markedSaleExpiry) : IInventoryEgaisReceipts
 {
     private readonly NpgsqlDataSource _dataSource = dataSource;
-    private const string LockWrites = "SELECT pg_advisory_xact_lock(18750, 1);";
+    internal const string LockWrites = "SELECT pg_advisory_xact_lock(18750, 1);";
 
     public Task InitializeAsync() => WriteAsync(async transaction =>
     {
+        await InventorySchema.CheckSupportedAsync(transaction);
         await using var schema = Command(transaction, """
             CREATE TABLE IF NOT EXISTS inventory_schema (
                 version integer PRIMARY KEY
@@ -99,13 +100,35 @@ internal sealed partial class PostgresInventory(NpgsqlDataSource dataSource, Pos
         await InitializeMarkingReceiptsAsync(transaction);
         await InitializeMarkingReceiptBatchesAsync(transaction);
         await InitializeReceptionAsync(transaction);
+        await InitializeCashReturnPartsAsync(transaction);
         return true;
     }, CancellationToken.None);
 
     public Task<DocumentReply> PostReceiptAsync(Guid actor, Guid id, Guid warehouse, Guid? supplier,
         IncomingLine[] lines, byte[] request, CancellationToken token) =>
         PostAsync(actor, id, "receipt", request, null, supplier,
-            transaction => ApplyReceiptAsync(transaction, id, warehouse, lines, null, token), token);
+            transaction => ApplyOrdinaryReceiptAsync(transaction, id, warehouse, lines, token), token);
+
+    // The ordinary RPC applies the same category gate as supplier invoices and inventory counts.
+    // EGAIS has its own validated evidence and GIS MT records the accepted package identities.
+    private static async Task ApplyOrdinaryReceiptAsync(NpgsqlTransaction transaction, Guid id, Guid warehouse,
+        IncomingLine[] lines, CancellationToken token)
+    {
+        await RequireOrdinaryStockProductsAsync(transaction, lines.Select(line => line.Item.Product), token);
+        await ApplyReceiptAsync(transaction, id, warehouse, lines, null, token);
+    }
+
+    private static async Task RequireOrdinaryStockProductsAsync(NpgsqlTransaction transaction, IEnumerable<Guid> products,
+        CancellationToken token)
+    {
+        await using var check = Command(transaction, """
+            SELECT id FROM inventory_product WHERE id = ANY($1)
+                AND (egais_alcohol OR requires_egais_mark OR marking_group_id > 0 OR requires_marking OR alcohol_kind <> '')
+            ORDER BY id LIMIT 1;
+            """, (object)products.Distinct().ToArray());
+        if (await check.ExecuteScalarAsync(token) is Guid regulated)
+            throw Failure(StatusCode.FailedPrecondition, $"Product {regulated} requires a specialized stock document.");
+    }
 
     private static async Task ApplyReceiptAsync(NpgsqlTransaction transaction, Guid id, Guid warehouse, IncomingLine[] lines,
         IReadOnlyList<EgaisLotReference>? references, CancellationToken token)
@@ -141,6 +164,7 @@ internal sealed partial class PostgresInventory(NpgsqlDataSource dataSource, Pos
     public Task<DocumentReply> ReverseAsync(Guid actor, Guid id, Guid originalId, byte[] request, CancellationToken token) =>
         PostAsync(actor, id, "reversal", request, originalId, null, async transaction =>
         {
+            await RequireNotEgaisIntakeAsync(transaction, originalId, token);
             await RequireUnmarkedReturnAsync(transaction, originalId, token);
             await RequireNonCardDocumentAsync(transaction, originalId, token);
             await RequireUnmarkedReversalAsync(transaction, originalId, token);
@@ -158,6 +182,7 @@ internal sealed partial class PostgresInventory(NpgsqlDataSource dataSource, Pos
             if (await affected.ExecuteScalarAsync(token) is Guid affectedSale)
             {
                 await RequireNoPendingEgaisReturnAsync(transaction, affectedSale, id, token);
+                await RequireNoPendingCashReturnAsync(transaction, affectedSale, token);
             }
             await using var reverse = Command(transaction, """
                 SELECT original.lot_id, -original.quantity_milli,
@@ -337,7 +362,7 @@ internal sealed partial class PostgresInventory(NpgsqlDataSource dataSource, Pos
             SELECT lot.id, lot.receipt_id, lot.unit_cost_kopecks, lot.expiration_date, sum(m.quantity_milli)::bigint,
                 COALESCE(lot.transferred_from_lot_id, 0), origin.kind = 'receipt',
                 lot.egais_registration_id, lot.egais_form2_id, lot.egais_alcohol_code, lot.egais_waybill_line,
-                COALESCE(traced.production_batch_number, '')
+                COALESCE(traced.production_batch_number, ''), traced.lot_id IS NOT NULL
             FROM inventory_lot AS lot JOIN inventory_movement AS m ON m.lot_id = lot.id
             JOIN inventory_document AS origin ON origin.id = lot.receipt_id
             LEFT JOIN inventory_marking_receipt_lot AS traced ON traced.lot_id = lot.id
@@ -356,7 +381,7 @@ internal sealed partial class PostgresInventory(NpgsqlDataSource dataSource, Pos
             DateOnly? expiration = rows.IsDBNull(3) ? null : rows.GetFieldValue<DateOnly>(3);
             result.Add(new LotBalance(rows.GetInt64(0), rows.GetGuid(1), rows.GetInt64(2), expiration, rows.GetInt64(4),
                 rows.GetInt64(5), rows.GetBoolean(6), rows.IsDBNull(7) ? null
-                    : new EgaisLotReference(rows.GetString(7), rows.GetString(8), rows.GetString(9), rows.GetString(10)), rows.GetString(11)));
+                    : new EgaisLotReference(rows.GetString(7), rows.GetString(8), rows.GetString(9), rows.GetString(10)), rows.GetString(11), rows.GetBoolean(12)));
         }
 
         return result;
@@ -430,5 +455,5 @@ internal sealed partial class PostgresInventory(NpgsqlDataSource dataSource, Pos
     private static RpcException Failure(StatusCode code, string message) => new(new Status(code, message));
 
     private sealed record LotBalance(long Id, Guid OriginId, long UnitCost, DateOnly? Expiration, long Quantity,
-        long TransferredFrom, bool HasReceipt, EgaisLotReference? Egais, string ProductionBatchNumber);
+        long TransferredFrom, bool HasReceipt, EgaisLotReference? Egais, string ProductionBatchNumber, bool HasPackageTrace);
 }

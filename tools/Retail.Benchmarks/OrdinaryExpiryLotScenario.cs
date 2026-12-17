@@ -39,7 +39,7 @@ internal static class OrdinaryExpiryLotScenario
             ProductId = regulated.Id, MarkingGroupId = 8,
             Profile = new ProductProfile { UnitId = piece.Id, QuantityKind = ProductQuantityKind.Piece, RequiresMarking = true }
         },cancellationToken:token);
-        await Receipt(regulated.Id,location.Id,3000,"2032-05-02");
+        await ExpectError(Receipt(regulated.Id,location.Id,3000,"2032-05-02"),StatusCode.FailedPrecondition);
         var expiredId = await Receipt(sku.Id,location.Id,1000,"2032-05-01");
         await Receipt(sku.Id,location.Id,2500,"2032-05-02");
         await Receipt(sku.Id,location.Id,1300,"2032-05-02");

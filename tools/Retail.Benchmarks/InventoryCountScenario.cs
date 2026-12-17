@@ -100,6 +100,41 @@ internal static class InventoryCountScenario
             cancellationToken: token);
         Require(records.Entries.Count(item => item.Action == "inventory.inventory_count_posted"
             && item.SubjectId == count.DocumentId) == 1, "audit records the count once");
+        // A mixed document cannot silently add stock on the ordinary line either.
+        var unit = await stock.AddMeasurementUnitAsync(new()
+        {
+            Id = NewId(), Name = "Fixture piece", Symbol = "шт", SourceSystem = "stock_boundary", SourceId = NewId()
+        }, cancellationToken: token);
+        foreach (var category in new[] { "catalog-flag", "marking-group", "alcohol-profile" })
+        {
+            var regulated = Reference(category);
+            await stock.AddProductAsync(regulated, cancellationToken: token);
+            var profile = new ProductProfile { UnitId = unit.Id, QuantityKind = ProductQuantityKind.Piece,
+                RequiresMarking = category == "catalog-flag" };
+            if (category == "alcohol-profile")
+                profile.Alcohol = new() { Kind = "fixture", VolumeMilliliters = 500, ProductKindCode = "000" };
+            await stock.ConfigureProductAsync(new() { ProductId = regulated.Id, Profile = profile,
+                MarkingGroupId = category == "marking-group" ? 13 : 0 }, cancellationToken: token);
+            var beforeOrdinary = await SnapshotAsync(existing.Id);
+            var beforeRegulated = await SnapshotAsync(regulated.Id);
+            var intake = new PostReceiptRequest
+            {
+                DocumentId = NewId(), WarehouseId = warehouse.Id,
+                Lines = { new ReceiptLine { ProductId = existing.Id, QuantityMilli = 1000 },
+                    new ReceiptLine { ProductId = regulated.Id, QuantityMilli = 1000 } }
+            };
+            await ExpectErrorAsync(stock.PostReceiptAsync(intake, cancellationToken: token).ResponseAsync, StatusCode.FailedPrecondition);
+            var regulatedSurplus = Line(regulated.Id, 1000, beforeRegulated);
+            regulatedSurplus.SurplusUnitCostKopecks = 100;
+            var mixed = Count(beforeOrdinary.CacheEpoch,
+                Line(existing.Id, beforeOrdinary.Balance.QuantityMilli - 1000, beforeOrdinary), regulatedSurplus);
+            await ExpectErrorAsync(stock.PostInventoryCountAsync(mixed, cancellationToken: token).ResponseAsync, StatusCode.FailedPrecondition);
+            await ExpectErrorAsync(stock.GetDocumentAsync(new() { DocumentId = intake.DocumentId }, cancellationToken: token).ResponseAsync,
+                StatusCode.NotFound);
+            await ExpectErrorAsync(ReportAsync(mixed.DocumentId), StatusCode.NotFound);
+            Require((await SnapshotAsync(existing.Id)).Equals(beforeOrdinary) && (await SnapshotAsync(regulated.Id)).Equals(beforeRegulated),
+                "ordinary receipt and count refuse " + category + " without changing either product");
+        }
         Console.WriteLine("Inventory count checks passed: snapshots, shortages, surpluses, lots, rollback, sync and reversal.");
 
         async Task<string> ReceiveAsync(long quantity, long cost)

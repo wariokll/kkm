@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCENARIOS = (
     "server", "inventory", "stock-expiry", "stock-expiry-lots", "access", "audit", "directory", "catalog", "commercial",
     "returns", "movements", "counts", "revaluation", "catalog-sync", "register-sales",
-    "basket", "cash-sales", "card-crash", "integration-exchange", "marking-check", "marking-write-off",
+    "basket", "cash-sales", "cash-return-report", "card-crash", "integration-exchange", "marking-check", "marking-write-off",
     "marking-receipt", "egais-inbox", "egais-schedule",
 )
 
@@ -189,6 +189,19 @@ def run(args, work, results):
         process = sp.Popen(server, env=server_env, cwd=work)
         try:
             wait_for_server(process, api)
+            if "cash-return-report" in args.selected:
+                # The report process receives only a dedicated read-only role against this new fixture database.
+                report_password = secrets.token_hex(24)
+                sp.run(["psql", "-X", "-v", "ON_ERROR_STOP=1", "-d", "retail_fixture"], cwd=work, env=pgenv,
+                       input=f"""
+                           CREATE ROLE cash_report_reader LOGIN PASSWORD '{report_password}';
+                           ALTER ROLE cash_report_reader SET default_transaction_read_only = on;
+                           GRANT USAGE ON SCHEMA public TO cash_report_reader;
+                           GRANT SELECT ON ALL TABLES IN SCHEMA public TO cash_report_reader;
+                       """, text=True, stdout=sp.DEVNULL, check=True, timeout=30)
+                client.update(RETAIL_CASH_REPORT_LAB="disposable-loopback", RetailReports__Connection=(
+                    f"Host=127.0.0.1;Port={pg};Database=retail_fixture;Username=cash_report_reader;Password={report_password}"))
+                extra["cash-return-report"] = (ROOT / "tools/Retail.BackOffice/bin/Release/net10.0/Retail.BackOffice.dll",)
             for name in args.selected:
                 params = (str(work / "register"), 300) if name == "register" else (url(api), *extra.get(name, ()))
                 print(f"== {name} ==", flush=True)
