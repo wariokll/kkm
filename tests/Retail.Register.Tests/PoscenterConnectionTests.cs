@@ -33,6 +33,26 @@ public sealed class PoscenterConnectionTests
         Assert.Equal((0, code, false, "", 2, 6, 73), Assert.Single(fake.Requests));
     }
 
+    [Theory]
+    [InlineData("zero-based", 2)]
+    [InlineData("one-based", 3)]
+    public void SerialPortNumberingIsExplicitWithoutFallback(string numbering, int driverPort)
+    {
+        var connection = PoscenterConnection.Serial("COM3", "115200", portNumbering: numbering);
+        var fake = new SerialDriver { Result = -2 };
+        Assert.Equal(-2, connection.Connect(fake, null));
+        Assert.Equal((0, 0, false, "", driverPort, 6, 73), Assert.Single(fake.Requests));
+        Assert.Equal("serial/COM3", connection.EndpointKey);
+    }
+
+    [Fact]
+    public void InvalidNumberingAndOneBasedOverflowAreRejectedBeforeDriverCreation()
+    {
+        Assert.Contains("RETAIL_KKT_SERIAL_PORT_NUMBERING", Assert.Throws<PoscenterException>(() =>
+            PoscenterConnection.Serial("COM3", "115200", portNumbering: "auto")).Message);
+        Assert.Throws<PoscenterException>(() => PoscenterConnection.Serial("COM256", "115200", portNumbering: "one-based"));
+    }
+
     [Fact]
     public void InvalidSerialProtocolIsRejectedBeforeDriverCreation() => Assert.Contains("RETAIL_KKT_SERIAL_PROTOCOL",
         Assert.Throws<PoscenterException>(() => PoscenterConnection.Serial("COM3", "115200", "auto")).Message);

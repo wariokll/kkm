@@ -43,6 +43,7 @@ public sealed class FiscalConfigurationTests
     [InlineData(null, "RETAIL_KKT_HOST", "192.0.2.10")]
     [InlineData("", "RETAIL_KKT_BAUD_RATE", "115200")]
     [InlineData("emulator", "RETAIL_KKT_SERIAL_PROTOCOL", "kkt2")]
+    [InlineData("emulator", "RETAIL_KKT_SERIAL_PORT_NUMBERING", "one-based")]
     [InlineData("emulator", "RETAIL_KKT_PORT", "7778")]
     [InlineData("emulator", "RETAIL_KKT_PASSWORD", "17")]
     [InlineData("emulator", "RETAIL_KKT_TAX_SYSTEM", "1")]
@@ -64,6 +65,28 @@ public sealed class FiscalConfigurationTests
         var config = FiscalConfiguration.Read(key => key == "RETAIL_KKT_DRIVER" ? driver : null, true);
         Assert.False(config.UsesPoscenter);
         Assert.False(config.UsesSerial);
+    }
+
+    [Theory]
+    [InlineData("serial", "one-based", true)]
+    [InlineData("serial", "invalid-numbering", false)]
+    [InlineData("tcp", "one-based", false)]
+    public void SerialNumberingIsAcceptedOnlyWithTheCorrectDiagnosticTransport(string transport, string numbering, bool valid)
+    {
+        FiscalConfiguration Read() => FiscalConfiguration.Read(key => key switch
+        {
+            "RETAIL_KKT_DRIVER" => "poscenter",
+            "RETAIL_KKT_TRANSPORT" => transport,
+            "RETAIL_KKT_HOST" => transport == "tcp" ? "192.0.2.10" : null,
+            "RETAIL_KKT_COM_PORT" => transport == "serial" ? "COM3" : null,
+            "RETAIL_KKT_BAUD_RATE" => transport == "serial" ? "115200" : null,
+            "RETAIL_KKT_SERIAL_PORT_NUMBERING" => numbering,
+            _ => null
+        }, true);
+        if (valid)
+            Assert.True(Read().UsesSerial);
+        else
+            Assert.Throws<PoscenterException>(() => Read());
     }
 
     private static FiscalConfiguration Parse(string? transport, string? host, string? port, string? com, string? baud, bool statusOnly) =>

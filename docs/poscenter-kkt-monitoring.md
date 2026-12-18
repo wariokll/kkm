@@ -67,11 +67,19 @@ Remove-Item Env:RETAIL_KKT_HOST, Env:RETAIL_KKT_PORT -ErrorAction SilentlyContin
 $LASTEXITCODE
 ```
 
+По умолчанию сохраняется `RETAIL_KKT_SERIAL_PORT_NUMBERING=zero-based`:
+`COM3` передаётся как `ComNumber=2` по руководству 5.19. На стенде в декабре
+2026 года драйвер 5.21.0.1290 x64 и «Ритейл-02Ф» по USB ответили только с
+`ComNumber=3`; для этой проверенной конфигурации отдельно задайте
+`$env:RETAIL_KKT_SERIAL_PORT_NUMBERING = 'one-based'`.
+CLI делает одну попытку с выбранным номером и не пробует соседние порты.
+В режиме `one-based` предусмотрены `COM1`–`COM255`.
+
 Допустимы `COM1`–`COM256` и скорости `2400`, `4800`, `9600`, `19200`, `38400`, `57600`, `115200`. По умолчанию используется `RETAIL_KKT_SERIAL_PROTOCOL=standard`. Если в подтверждённых настройках ККТ указан «Протокол ККТ 2.0», задайте `kkt2`; приложение не перебирает протоколы. При необходимости передайте обычный пароль оператора через `RETAIL_KKT_PASSWORD`; не помещайте пароль в аргументы, скриншоты или журнал. Ошибка параметров или подключения возвращает код `1` и сообщение в stderr. Для возврата к TCP закройте отдельное окно или удалите `RETAIL_KKT_TRANSPORT`, `RETAIL_KKT_COM_PORT`, `RETAIL_KKT_BAUD_RATE`, `RETAIL_KKT_SERIAL_PROTOCOL` и восстановите обычные `RETAIL_KKT_HOST`/`RETAIL_KKT_PORT`.
 
 При успехе код выхода `0`, в stdout приходит JSON. Открытость физической смены — `HardwareShiftOpen`; номер открытой смены — `HardwareShiftNumber`, если ККТ его сообщила. `OpenShift` всегда `null`: локальный журнал не читался, поэтому срок смены не вычисляется из выдуманного времени открытия. `CanOpenShift` всегда `false`: диагностика не разрешает открывать смену. Сборщик мониторинга использует физическую открытость смены, но не выводит её номер и не вычисляет срок. Для срока и ресурса ФН учитывайте `Storage.HasExpiration` и `Storage.HasDocumentsRemaining`. Результат не подтверждает, что накопитель тестовый, и не заменяет проверку чеков или ОФД.
 
-Основание настройки объекта COM: [руководство программиста ООО «Посцентр», редакция 5.19](https://shtrih-m-nsk.ru/upload/iblock/05a/67t405zfrcsmsi8dhqzmvpg2mqjdvfbl/Rukovodstvo-programmista-v.-5.19-23.07.2025.pdf#page=49), `Connect` и `ProtocolType` (с. 49–50), `BaudRate` (с. 152), `ComNumber`/`ConnectionType` (с. 157–158). Для примера выше передаются `ConnectionType=0`, `ProtocolType=0`, `ComNumber=2`, `BaudRate=6`. Это свойства экземпляра; `SaveParams` (с. 60) и `SetExchangeParam` (с. 61) не вызываются. [Паспорт 1С для драйвера ПОСЦЕНТР 5.21](https://v8.1c.ru/tekhnologii/standartnye-biblioteki/1s-biblioteka-podklyuchaemogo-oborudovaniya/kkt-s-peredachey-dannykh/sertifitsirovannye-i-podderzhivaemye-modeli-oborudovaniya-kkt/pasport-drayvera-postsentr/) подтверждает класс подключения USB для «Ритейл-02Ф», а не приёмку нашего приложения. В проекте параметры проверены на имитации COM-драйвера, а CLI и отсутствие доступа к журналу — на Linux. Сквозной опрос нашим EXE через Windows COM-драйвер и реальную ККТ требует отдельной приёмки.
+Основание настройки объекта COM: [руководство программиста ООО «Посцентр», редакция 5.19](https://shtrih-m-nsk.ru/upload/iblock/05a/67t405zfrcsmsi8dhqzmvpg2mqjdvfbl/Rukovodstvo-programmista-v.-5.19-23.07.2025.pdf#page=49), `Connect` и `ProtocolType` (с. 49–50), `BaudRate` (с. 152), `ComNumber`/`ConnectionType` (с. 157–158). Для примера выше передаются `ConnectionType=0`, `ProtocolType=0`, `ComNumber=2` (или `3` в режиме `one-based`), `BaudRate=6`. Это свойства экземпляра; `SaveParams` (с. 60) и `SetExchangeParam` (с. 61) не вызываются. [Паспорт 1С для драйвера ПОСЦЕНТР 5.21](https://v8.1c.ru/tekhnologii/standartnye-biblioteki/1s-biblioteka-podklyuchaemogo-oborudovaniya/kkt-s-peredachey-dannykh/sertifitsirovannye-i-podderzhivaemye-modeli-oborudovaniya-kkt/pasport-drayvera-postsentr/) подтверждает класс подключения USB для «Ритейл-02Ф», а не приёмку нашего приложения. В проекте параметры проверены на имитации COM-драйвера, а CLI и отсутствие доступа к журналу — на Linux. Сквозной опрос нашим EXE через Windows COM-драйвер и реальную ККТ требует отдельной приёмки.
 
 ## Метрики и команды чтения
 

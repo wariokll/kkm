@@ -24,7 +24,7 @@ internal sealed record FiscalConfiguration(PoscenterConnection? Connection, int?
             // A partial hardware profile must never report an emulator status as hardware.
             if (Has("RETAIL_KKT_TRANSPORT") || Has("RETAIL_KKT_HOST") || Has("RETAIL_KKT_PORT")
                 || Has("RETAIL_KKT_COM_PORT") || Has("RETAIL_KKT_BAUD_RATE") || Has("RETAIL_KKT_SERIAL_PROTOCOL")
-                || Has("RETAIL_KKT_PASSWORD") || Has("RETAIL_KKT_TAX_SYSTEM"))
+                || Has("RETAIL_KKT_SERIAL_PORT_NUMBERING") || Has("RETAIL_KKT_PASSWORD") || Has("RETAIL_KKT_TAX_SYSTEM"))
             {
                 throw new PoscenterException("Заданы параметры физической ККТ. Укажите RETAIL_KKT_DRIVER=poscenter или уберите параметры ККТ для эмулятора.");
             }
@@ -48,10 +48,11 @@ internal sealed record FiscalConfiguration(PoscenterConnection? Connection, int?
                     throw new PoscenterException("Для serial уберите RETAIL_KKT_HOST и RETAIL_KKT_PORT.");
                 }
                 connection = PoscenterConnection.Serial(get("RETAIL_KKT_COM_PORT"), get("RETAIL_KKT_BAUD_RATE"),
-                    get("RETAIL_KKT_SERIAL_PROTOCOL"));
+                    get("RETAIL_KKT_SERIAL_PROTOCOL"), get("RETAIL_KKT_SERIAL_PORT_NUMBERING"));
                 break;
             case null or "" or "tcp":
-                if (Has("RETAIL_KKT_COM_PORT") || Has("RETAIL_KKT_BAUD_RATE") || Has("RETAIL_KKT_SERIAL_PROTOCOL"))
+                if (Has("RETAIL_KKT_COM_PORT") || Has("RETAIL_KKT_BAUD_RATE") || Has("RETAIL_KKT_SERIAL_PROTOCOL")
+                    || Has("RETAIL_KKT_SERIAL_PORT_NUMBERING"))
                 {
                     throw new PoscenterException("Параметры COM требуют RETAIL_KKT_TRANSPORT=serial.");
                 }

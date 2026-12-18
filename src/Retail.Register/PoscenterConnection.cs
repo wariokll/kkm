@@ -11,13 +11,15 @@ internal sealed class PoscenterConnection
     private readonly int _port;
     private readonly int _baudCode;
     private readonly int _protocolCode;
+    private readonly int _serialDriverPort;
 
-    private PoscenterConnection(IPAddress? address, int port, int baudCode, int protocolCode = 0)
+    private PoscenterConnection(IPAddress? address, int port, int baudCode, int protocolCode = 0, int serialDriverPort = 0)
     {
         _address = address;
         _port = port;
         _baudCode = baudCode;
         _protocolCode = protocolCode;
+        _serialDriverPort = serialDriverPort;
     }
 
     internal bool IsSerial => _address is null;
@@ -34,7 +36,8 @@ internal sealed class PoscenterConnection
         return new(address, port, 0);
     }
 
-    internal static PoscenterConnection Serial(string? port, string? baudRate, string? protocol = null)
+    internal static PoscenterConnection Serial(string? port, string? baudRate, string? protocol = null,
+        string? portNumbering = null)
     {
         if (port is null || port.Length is < 4 or > 6 || !port.StartsWith("COM", StringComparison.OrdinalIgnoreCase)
             || port[3] == '0' || port.AsSpan(3).IndexOfAnyExceptInRange('0', '9') >= 0
@@ -55,7 +58,16 @@ internal sealed class PoscenterConnection
             "kkt2" => 1,
             _ => throw new PoscenterException("В RETAIL_KKT_SERIAL_PROTOCOL укажите standard или kkt2.")
         };
-        return new(null, portNumber, baudCode, protocolCode);
+        // The 5.19 manual describes zero-based numbering. On the bench the 5.21 x64 driver
+        // connected to COM3 only with 3. Pick one verified mapping and never probe alternatives.
+        var serialDriverPort = portNumbering?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "zero-based" => portNumber - 1,
+            "one-based" when portNumber <= 255 => portNumber,
+            "one-based" => throw new PoscenterException("В режиме one-based доступны порты COM1–COM255."),
+            _ => throw new PoscenterException("В RETAIL_KKT_SERIAL_PORT_NUMBERING укажите zero-based или one-based.")
+        };
+        return new(null, portNumber, baudCode, protocolCode, serialDriverPort);
     }
 
     internal int Connect(object instance, int? password)
@@ -77,7 +89,7 @@ internal sealed class PoscenterConnection
             driver.ProtocolType = _protocolCode;
             driver.UseIPAddress = false;
             driver.ComputerName = string.Empty;
-            driver.ComNumber = _port - 1; // DrvFR counts from zero.
+            driver.ComNumber = _serialDriverPort;
             driver.BaudRate = _baudCode;
         }
         if (password is { } value)
